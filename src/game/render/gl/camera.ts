@@ -1,0 +1,64 @@
+import type { Sim } from '../../engine/sim';
+import { WALL_H } from './world3d';
+
+export type CamMode = 'classic' | 'iso' | 'third' | 'first' | 'visitor';
+export const CAM_ORDER: CamMode[] = ['third', 'first', 'iso', 'visitor', 'classic'];
+export const CAM_NAMES: Record<CamMode, string> = {
+  classic: 'CLASSIC 2.5D', iso: 'ISOMETRIC 3D', third: 'THIRD PERSON', first: 'FIRST PERSON', visitor: 'VISITOR (SPECTATOR)',
+};
+export const ISO_YAW = (225 * Math.PI) / 180;
+
+export interface CamState {
+  yaw: number; pitch: number; // player-controlled (sim-space yaw: forward = (cos yaw, sin yaw))
+  ex: number; ey: number; ez: number; tx: number; ty: number; tz: number; fov: number; dist: number; init: boolean;
+  orbit: number; // visitor auto-orbit
+}
+export const newCam = (): CamState => ({ yaw: ISO_YAW, pitch: 0.3, ex: 0, ey: 5, ez: 0, tx: 0, ty: 0, tz: 0, fov: 0.9, dist: 3.4, init: false, orbit: 0 });
+
+function wallBlocks(sim: Sim, x: number, y: number, h: number) {
+  const c = sim.cells[Math.floor(y)]?.[Math.floor(x)];
+  if (!c) return false;
+  return (c.kind === 'wall' || c.closed || c.ch === 'M') && h < WALL_H;
+}
+
+/** Writes eye/target/fov for the chosen mode. Everything is in GL space (x, y-up, z = sim y). */
+export function updateCamera(cs: CamState, mode: CamMode, sim: Sim, dt: number, snap: boolean, aspect: number, shake: number) {
+  const p = sim.player;
+  const lerp = (a: number, b: number, k: number) => a + (b - a) * (snap ? 1 : 1 - Math.exp(-k * dt));
+  const px = p.x, pz = p.y, py = p.z;
+  let ex = cs.ex, ey = cs.ey, ez = cs.ez, tx = cs.tx, ty = cs.ty, tz = cs.tz, fov = cs.fov;
+  if (mode === 'iso' || mode === 'classic') {
+    const yaw = ISO_YAW; const pitch = 0.92; const d = aspect < 1 ? 17 : 13;
+    tx = lerp(tx, px, 6); ty = lerp(ty, py + 0.4, 6); tz = lerp(tz, pz, 6);
+    ex = tx - Math.cos(yaw) * Math.cos(pitch) * d; ez = tz - Math.sin(yaw) * Math.cos(pitch) * d; ey = ty + Math.sin(pitch) * d;
+    fov = lerp(fov, 0.55, 5);
+  } else if (mode === 'third') {
+    const d = cs.dist; const pitch = cs.pitch;
+    tx = lerp(tx, px, 14); ty = lerp(ty, py + 0.62, 10); tz = lerp(tz, pz, 14);
+    let ddx = -Math.cos(cs.yaw) * Math.cos(pitch), ddz = -Math.sin(cs.yaw) * Math.cos(pitch), ddy = Math.sin(pitch);
+    // pull the camera in if a wall is in the way
+    let use = d;
+    for (let t = 0.3; t <= d; t += 0.15) { if (wallBlocks(sim, tx + ddx * t, tz + ddz * t, ty + ddy * t)) { use = Math.max(0.55, t - 0.25); break; } }
+    // shoulder offset (right vector)
+    const rx = -Math.sin(cs.yaw), rz = Math.cos(cs.yaw);
+    ex = tx + ddx * use + rx * 0.22; ez = tz + ddz * use + rz * 0.22; ey = ty + ddy * use;
+    fov = lerp(fov, 0.95, 6);
+  } else if (mode === 'first') {
+    tx = px; tz = pz; ty = py + 0.84;
+    const bob = p.grounded ? Math.sin(p.anim * 13) * 0.012 * Math.min(1, Math.hypot(p.vx, p.vy) / 4) : 0;
+    ex = px + Math.cos(cs.yaw) * 0.05; ez = pz + Math.sin(cs.yaw) * 0.05; ey = py + 0.84 + bob;
+    const cp = Math.cos(cs.pitch);
+    tx = ex + Math.cos(cs.yaw) * cp; tz = ez + Math.sin(cs.yaw) * cp; ty = ey + Math.sin(cs.pitch) * 1.0;
+    fov = lerp(fov, 1.3, 8);
+  } else { // visitor: a floating spectator high above, slowly drifting, looks at the player
+    cs.orbit += dt * 0.06;
+    const d = 9 + 4 * Math.sin(cs.orbit * 0.7); const pitch = 0.95 + cs.pitch * 0.4;
+    tx = lerp(tx, px, 2.5); ty = lerp(ty, py + 0.3, 3); tz = lerp(tz, pz, 2.5);
+    const yaw = cs.yaw;
+    ex = tx - Math.cos(yaw) * Math.cos(pitch) * d; ez = tz - Math.sin(yaw) * Math.cos(pitch) * d; ey = ty + Math.sin(pitch) * d;
+    fov = lerp(fov, 0.85, 4);
+  }
+  if (snap) { /* values already assigned directly */ }
+  if (shake > 0) { ex += (Math.random() - 0.5) * shake * 0.12; ey += (Math.random() - 0.5) * shake * 0.12; }
+  cs.ex = ex; cs.ey = ey; cs.ez = ez; cs.tx = tx; cs.ty = ty; cs.tz = tz; cs.fov = fov; cs.init = true;
+}

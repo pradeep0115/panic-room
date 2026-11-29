@@ -1,0 +1,39 @@
+{
+  "name": "panic-room",
+  "version": "0.1.0",
+  "private": true,
+  "description": "PANIC ROOM - isometric suspense/prank trap-survival game (MVP)",
+  "type": "module",
+  "scripts": {
+    "dev": "node build.mjs --watch --serve",
+    "deploy": "node build.mjs && npx wrangler deploy",
+    "build": "node build.mjs",
+    "preview": "node build.mjs --serve-only",
+    "test": "tsx tests/sim.test.ts",
+    "e2e": "node tests/e2e.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "esbuild": "*",
+    "typescript": "^6.0.0",
+    "tsx": "^4.0.0",
+    "@types/react": "^19.0.0",
+    "@types/node": "^22.0.0",
+    "@types/react-dom": "^19.0.0"
+  },
+  "plannedDependencies": {
+    "note": "Not installed in the build sandbox (no registry access). Planned for the Three.js renderer swap:",
+    "three": "^0.17x",
+    "@react-three/fiber": "^9",
+    "@react-three/drei": "^10",
+    "@react-three/rapier": "^2",
+    "zustand": "^5",
+    "@supabase/supabase-js": "^2",
+    "@capacitor/core": "^7",
+    "@capacitor/android": "^7"
+  }
+}

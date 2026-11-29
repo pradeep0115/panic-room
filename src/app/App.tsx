@@ -1,0 +1,78 @@
+import { useEffect, useRef, useState } from 'react';
+import { audio } from '../game/audio/audio';
+import { input } from '../game/input/input';
+import { useSave } from '../systems/save/save';
+import { GameView } from '../ui/hud/GameView';
+import { Setup, Splash, Welcome } from '../ui/screens/Boot';
+import { Levels, Menu, Worlds, continueTarget } from '../ui/screens/Menu';
+import { About, Achievements, Character, ErrorScreen, Legal, Ranks } from '../ui/screens/Meta';
+import { SettingsView } from '../ui/screens/Settings';
+
+export function App() {
+  const save = useSave();
+  const [scr, setScr] = useState('splash');
+  const stack = useRef([] as string[]);
+  const [levelId, setLevelId] = useState('w1-l1');
+  const [unlocked, setUnlocked] = useState(false);
+  const [offline, setOffline] = useState(typeof navigator !== 'undefined' && navigator.onLine === false);
+  const [offlineSeen, setOfflineSeen] = useState(false);
+
+  const go = (s: string) => { stack.current.push(scr); setScr(s); };
+  const back = () => setScr(stack.current.pop() ?? 'menu');
+  const root = (s: string) => { stack.current = []; setScr(s); };
+  const play = (id: string) => { setLevelId(id); root('game'); };
+
+  // global settings -> DOM / audio / input
+  useEffect(() => {
+    const s = save.settings; const r = document.documentElement;
+    r.style.setProperty('--ts', String(s.textSize));
+    r.classList.toggle('noflash', s.reducedFlash);
+    r.classList.toggle('cb', s.colorblind);
+    audio.configure(s); input.joySens = s.joySens; input.moveMode = s.moveMode;
+  }, [save.settings]);
+
+  // browsers need a user gesture before audio can start
+  useEffect(() => {
+    const u = () => { audio.unlock(); setUnlocked(true); };
+    addEventListener('pointerdown', u, { once: true }); addEventListener('keydown', u, { once: true });
+    const on = () => setOffline(false), off = () => { setOffline(true); setOfflineSeen(false); };
+    addEventListener('online', on); addEventListener('offline', off);
+    // background / foreground handling
+    const vis = () => (document.hidden ? audio.suspend() : scr !== 'game' && audio.resume());
+    document.addEventListener('visibilitychange', vis);
+    return () => { removeEventListener('pointerdown', u); removeEventListener('keydown', u); removeEventListener('online', on); removeEventListener('offline', off); document.removeEventListener('visibilitychange', vis); };
+  }, [scr]);
+
+  // menu music bed (game screen manages its own)
+  useEffect(() => {
+    if (!unlocked) return;
+    if (scr === 'game') return;
+    audio.startBed('menu');
+    return () => {};
+  }, [scr === 'game', unlocked]);
+
+  let view: any;
+  switch (scr) {
+    case 'splash': view = <Splash onDone={() => root(save.firstRunDone ? 'menu' : 'welcome')} />; break;
+    case 'welcome': view = <Welcome onStart={() => go('setup')} onSettings={() => go('settings')} onPrivacy={() => go('privacy')} onTerms={() => go('terms')} />; break;
+    case 'setup': view = <Setup onDone={() => root('menu')} />; break;
+    case 'menu': view = <Menu nav={go} play={play} />; break;
+    case 'worlds': view = <Worlds back={back} openWorld={() => go('levels')} />; break;
+    case 'levels': view = <Levels back={back} play={play} />; break;
+    case 'ranks': view = <Ranks back={back} />; break;
+    case 'ach': view = <Achievements back={back} />; break;
+    case 'char': view = <Character back={back} />; break;
+    case 'settings': view = <SettingsView back={back} />; break;
+    case 'about': view = <About back={back} />; break;
+    case 'privacy': view = <Legal kind="privacy" back={back} />; break;
+    case 'terms': view = <Legal kind="terms" back={back} />; break;
+    case 'game': view = <GameView key={levelId} levelId={levelId} onExit={() => root('levels')} onLevel={(id: string) => { setLevelId(id); }} />; break;
+    default: view = <ErrorScreen message="Unknown screen" onRetry={() => root('menu')} />;
+  }
+  void continueTarget;
+  return (
+    <div className="app">
+      {offline && !offlineSeen && scr !== 'game' ? <ErrorScreen offline message="" onRetry={() => setOfflineSeen(true)} /> : view}
+    </div>
+  );
+}

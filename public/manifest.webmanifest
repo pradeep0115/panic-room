@@ -1,0 +1,9 @@
+{
+  "name": "PANIC ROOM",
+  "short_name": "PANIC ROOM",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#06080c",
+  "theme_color": "#06080c",
+  "start_url": "."
+}
