@@ -5,6 +5,7 @@ import { createSim, step, TENSION_NAMES, type Sim } from '../../game/engine/sim'
 import { input } from '../../game/input/input';
 import { getLevel, getWorld, nextLevelId } from '../../game/levels';
 import { IsoRenderer, type Focus } from '../../game/render/iso';
+import { GhostRecorder, decodeGhost, ghostAt } from '../../game/engine/ghost';
 import { Renderer3D, webglSupported } from '../../game/render/gl/renderer3d';
 import { CAM_ORDER, CAM_NAMES, type CamMode } from '../../game/render/gl/camera';
 import { scoreRun, type RunResult } from '../../game/scoring/scoring';
@@ -115,6 +116,7 @@ export function GameView({ levelId, onExit, onLevel }: { key?: string; levelId: 
           updateSave((d) => {
             const r = d.levels[level.id] ?? emptyRecord();
             r.cleared = true;
+            if (r.bestTime == null || res.time < r.bestTime) { rec.sample(sim.time, { x: sim.player.x, y: sim.player.y, z: sim.player.z, face: sim.player.face }); const enc = rec.encode(); if (enc.length > 7 && enc.length < 60000) r.ghost = enc; }
             r.bestTime = r.bestTime == null ? res.time : Math.min(r.bestTime, res.time);
             r.bestScore = Math.max(r.bestScore, res.score);
             r.bestStars = Math.max(r.bestStars, res.stars) as 1 | 2 | 3;
@@ -132,6 +134,7 @@ export function GameView({ levelId, onExit, onLevel }: { key?: string; levelId: 
     };
 
     // Adaptive quality: only ever steps DOWN, at most once per 3s window, and tells the player.
+    const rec = new GhostRecorder(); const bestGhost = decodeGhost(getSave().levels[level.id]?.ghost);
     let hb = 0; let perfSum = 0, perfN = 0, perfStart = performance.now(), downgrades = 0;
     const perfCheck = (dtMs: number) => {
       const S = settingsRef.current;
@@ -170,9 +173,11 @@ export function GameView({ levelId, onExit, onLevel }: { key?: string; levelId: 
         if (shownMode !== 'classic') { try { if (!localStorage.getItem('panic.tip3d')) { localStorage.setItem('panic.tip3d', '1'); setBanner({ text: 'LOOK AROUND', sub: 'Drag the mouse or screen to look · Q / X turn · C changes the view', tone: 'info' }); clearTimeout(bannerTimer); bannerTimer = window.setTimeout(() => setBanner(null), 3600); } } catch { /* storage blocked */ } }
       }
       }
+      if (!pausedRef.current && sim.phase === 'playing') rec.sample(sim.time, { x: sim.player.x, y: sim.player.y, z: sim.player.z, face: sim.player.face });
+      const ghost = S.ghost && bestGhost && sim.phase !== 'won' ? ghostAt(bestGhost, sim.time) : null;
       applyMode();
-      if (shownMode !== 'classic' && r3) r3.draw({ sim, world, settings: S, focus, skin: skinRef.current, now: ms / 1000, dt: pausedRef.current ? 0 : dt, mode: shownMode as CamMode, sex: S.avatar });
-      else rd.draw({ sim, world, settings: S, focus, skin: skinRef.current, now: ms / 1000, dt: pausedRef.current ? 0 : dt });
+      if (shownMode !== 'classic' && r3) r3.draw({ sim, world, settings: S, focus, skin: skinRef.current, now: ms / 1000, dt: pausedRef.current ? 0 : dt, mode: shownMode as CamMode, sex: S.avatar, ghost });
+      else rd.draw({ sim, world, settings: S, focus, skin: skinRef.current, now: ms / 1000, dt: pausedRef.current ? 0 : dt, ghost });
       // horror audio: heartbeat that quickens with tension, rare whispers
       if (!pausedRef.current && S.horror > 0 && sim.phase === 'playing' && sim.tensionLevel >= 2) { hb -= dt; if (hb <= 0) { audio.play('heartbeat'); hb = [0, 0, 1.1, 0.8, 0.55][sim.tensionLevel]; } }
       hudT += dt;

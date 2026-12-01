@@ -15,7 +15,7 @@ import { newCam, updateCamera, type CamMode, type CamState } from './camera';
 export interface Focus { x: number; y: number; until: number }
 export interface DrawArgs {
   sim: Sim; world: WorldDef; settings: Settings; focus: Focus | null;
-  skin: { body: string; accent: string }; now: number; dt: number; mode: CamMode; sex: Sex;
+  skin: { body: string; accent: string }; now: number; dt: number; mode: CamMode; sex: Sex; ghost?: { x: number; y: number; z: number; face: number; speed: number } | null;
 }
 const noise = (n: number) => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
 const TCOL = ['#4fe0d0', '#ffe066', '#ffa133', '#ff4455', '#ff2a66'];
@@ -46,6 +46,7 @@ export class Renderer3D {
   onScare: ((kind: 'watch' | 'jump') => void) | null = null;
   private emit = { st: new Stack() };
   public lost = false;
+  private ghostAnim = 0;
 
   constructor(private canvas: HTMLCanvasElement, fxCanvas: HTMLCanvasElement) {
     const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'high-performance', preserveDrawingBuffer: false });
@@ -305,6 +306,8 @@ export class Renderer3D {
     // ---- particles
     for (const pt of sim.particles) { const al = Math.max(0, Math.min(1, pt.life / 0.5)); const c = rgb(pt.color.length === 4 || pt.color.length === 7 ? pt.color : '#ffffff'); fxb.billboard(pt.x, pt.z, pt.y, pt.size * 0.012 + 0.012, rx, ry, rz, ux, uy, uz, [c[0] * al, c[1] * al, c[2] * al], 1); }
 
+    // ---- best-run ghost
+    if (a.ghost) { const g = a.ghost; const gs = this.ghostAnim = (this.ghostAnim ?? 0) + dt * Math.min(1, g.speed / 4.4); drawHuman(dyn, { x: g.x, y: g.y, z: g.z, face: g.face, sex: a.sex, body: '#8fe8ff', accent: '#d8fbff', anim: gs, speed: g.speed, grounded: g.z < (sim.cells[Math.floor(g.y)]?.[Math.floor(g.x)]?.top ?? 0) + 0.08, vz: 0, landT: 0, react: 'none', dying: 0, won: false, now, ghost: true }, 3); fxb.billboard(g.x, g.z + 0.55, g.y, 0.55, rx, ry, rz, ux, uy, uz, [0.05, 0.16, 0.2], 1); }
     // ---- the player
     const dying = sim.phase === 'dying', resp = sim.phase === 'respawning', won = sim.phase === 'won';
     const speed = Math.hypot(p.vx, p.vy);

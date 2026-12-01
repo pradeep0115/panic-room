@@ -49,6 +49,7 @@ await session({ viewport: { width: 1280, height: 720 } }, 'desktop', async (p) =
   ok(await txt(p, 'First Escape').isVisible(), 'achievement shown on completion');
   await p.reload(); await p.waitForSelector('text=TAP TO ENTER'); await p.click('.splash'); await p.waitForSelector('nav'); 
   const sv = await p.evaluate(() => JSON.parse(localStorage.getItem('panicroom.save'))); ok(sv.levels['w1-l1']?.cleared && sv.levels['w1-l1'].bestTime === 15 || sv.levels['w1-l1'].bestTime <= 15.5, 'progress + time persist after reload');
+  ok(typeof sv.levels['w1-l1'].ghost === 'string' && sv.levels['w1-l1'].ghost.split(',').length >= 8, 'best-run ghost saved with the clear');
   await p.click('nav >> text=LEVEL SELECT'); ok(await p.locator('text=REPLAY').count() >= 1 && !(await p.locator('button:has-text("PLAY")').nth(1).isDisabled()), 'level 2 unlocked after clearing level 1');
   // corrupted save
   await p.evaluate(() => localStorage.setItem('panicroom.save', '{not json')); await p.reload(); await p.waitForSelector('text=TAP TO ENTER'); ok(true, 'corrupted save does not crash');

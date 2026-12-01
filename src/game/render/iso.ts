@@ -11,6 +11,7 @@ import type { Settings } from '../../systems/save/save';
 
 export interface Focus { x: number; y: number; until: number }
 export interface DrawArgs {
+  ghost?: { x: number; y: number; z: number; face: number; speed: number } | null;
   sim: Sim;
   world: WorldDef;
   settings: Settings;
@@ -468,6 +469,7 @@ export class IsoRenderer {
     });
 
     // player
+    if (a.ghost) { const g = a.ghost; add(g.x, g.y + 0.005, () => this.drawGhost(g)); }
     add(sim.player.x, sim.player.y + 0.01, () => this.drawPlayer(a));
   }
 
@@ -533,6 +535,13 @@ export class IsoRenderer {
     ctx.fillStyle = '#10151c'; ctx.font = `bold ${Math.round(9 * u)}px system-ui`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText(state === 2 ? '✕' : '✓', sx + 10 * u, fy + 9 * u);
     ctx.fillStyle = '#10151c'; ctx.beginPath(); ctx.ellipse(sx, sy, 6 * u, 3 * u, 0, 0, Math.PI * 2); ctx.fill();
+  }
+
+  private drawGhost(g: { x: number; y: number; z: number }) {
+    const ctx = this.ctx, u = this.tw / 64; const [px, py] = this.P(g.x, g.y, g.z);
+    ctx.save(); ctx.globalAlpha = 0.5; ctx.fillStyle = '#8fe8ff'; ctx.shadowColor = '#8fe8ff'; ctx.shadowBlur = 10 * u;
+    ctx.beginPath(); ctx.ellipse(px, py - 14 * u, 7 * u, 12 * u, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(px, py - 29 * u, 5.5 * u, 0, Math.PI * 2); ctx.fill(); ctx.restore();
   }
 
   private drawPlayer(a: DrawArgs) {

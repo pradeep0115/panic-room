@@ -296,5 +296,20 @@ for (const l of ALL_LEVELS) {
   ok(anchors.length === 0, `${l.id}: every trap is anchored on floor`, JSON.stringify(anchors));
 }
 
+// ---- best-run ghost (cosmetic recording)
+import { GhostRecorder, decodeGhost, ghostAt } from '../src/game/engine/ghost';
+{
+  const r = new GhostRecorder();
+  for (let i = 0; i <= 50; i++) r.sample(i * 0.05, { x: 4 + i * 0.1, y: 6.5, z: i === 30 ? 1.2 : 0, face: 0.79 });
+  const enc = r.encode(); const g = decodeGhost(enc);
+  ok(!!g && g.length >= 8, 'ghost recording encodes and decodes');
+  const a = g ? ghostAt(g, 1.0) : null;
+  ok(!!a && Math.abs(a.x - 6) < 0.15 && Math.abs(a.y - 6.5) < 0.05, 'ghost position interpolates along the recorded path', JSON.stringify(a));
+  ok(g ? ghostAt(g, 99) === null : false, 'ghost disappears after the recorded run ends');
+  ok(decodeGhost('zz,!!,1') === null && decodeGhost('') === null && decodeGhost(null) === null, 'corrupt ghost data is rejected');
+  r.sample(0.0, { x: 1, y: 1, z: 0, face: 0 });
+  ok((decodeGhost(r.encode()) ?? []).length === 0 || (decodeGhost(r.encode()) ?? []).length < 8, 'restarting an attempt clears the recording');
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

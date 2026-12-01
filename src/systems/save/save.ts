@@ -23,6 +23,7 @@ export interface Settings {
   camera: 'classic' | 'iso' | 'third' | 'first' | 'visitor'; // view mode (C cycles in game)
   horror: 0 | 1 | 2; // 0 lit, 1 dim + flashlight, 2 dark + scares
   avatar: 'male' | 'female';
+  ghost: boolean; // show the best-run ghost
   autoQuality: boolean; // step graphics down automatically if the frame rate can't be held
   btnSize: number; // 0.8..1.4
   camSens: number; // 0.5..1.5 (camera follow responsiveness)
@@ -44,6 +45,7 @@ export interface LevelRecord {
   fewestDeaths: number | null;
   bestShards: number;
   attempts: number;
+  ghost?: string; // best-run path (see game/engine/ghost.ts)
 }
 
 export interface SaveData {
@@ -63,7 +65,7 @@ export function defaultSettings(q: Quality = 'medium'): Settings {
   return {
     quality: q, shadows: q !== 'low', effects: q === 'low' ? 0 : q === 'medium' ? 1 : 2, resScale: q === 'low' ? 0.75 : 1, fps: 60,
     master: 0.8, music: 0.6, sfx: 0.9, ambient: 0.7, mute: false,
-    joySens: 1, layout: 'right', moveMode: 'screen', camera: 'third', horror: 1, avatar: 'male', autoQuality: true, btnSize: 1, camSens: 1,
+    joySens: 1, layout: 'right', moveMode: 'screen', camera: 'third', horror: 1, avatar: 'male', ghost: true, autoQuality: true, btnSize: 1, camSens: 1,
     reducedShake: false, reducedFlash: false, subtitles: true, haptics: true, hapticIntensity: 1, colorblind: false, textSize: 1, language: 'en',
   };
 }
@@ -134,6 +136,7 @@ export function normalize(raw: unknown): SaveData {
         fewestDeaths: typeof v.fewestDeaths === 'number' ? Math.max(0, Math.floor(v.fewestDeaths)) : null,
         bestShards: Math.floor(num(v.bestShards, 0, 0, 99)),
         attempts: Math.floor(num(v.attempts, 0, 0, 1e6)),
+        ...(typeof v.ghost === 'string' && v.ghost.length < 60000 ? { ghost: v.ghost } : {}),
       };
     }
   }
@@ -157,7 +160,7 @@ export function normalize(raw: unknown): SaveData {
     fps: s.fps === 30 ? 30 : 60,
     master: num(s.master, d.master, 0, 1), music: num(s.music, d.music, 0, 1), sfx: num(s.sfx, d.sfx, 0, 1), ambient: num(s.ambient, d.ambient, 0, 1),
     mute: !!s.mute,
-    joySens: num(s.joySens, 1, 0.6, 1.4), layout: s.layout === 'left' ? 'left' : 'right', moveMode: s.moveMode === 'grid' ? 'grid' : 'screen', autoQuality: s.autoQuality !== false, camera: (['classic', 'iso', 'third', 'first', 'visitor'] as const).find((m) => m === s.camera) ?? 'third', horror: s.horror === 0 ? 0 : s.horror === 2 ? 2 : 1, avatar: s.avatar === 'female' ? 'female' : 'male', btnSize: num(s.btnSize, 1, 0.8, 1.4), camSens: num(s.camSens, 1, 0.5, 1.5),
+    joySens: num(s.joySens, 1, 0.6, 1.4), layout: s.layout === 'left' ? 'left' : 'right', moveMode: s.moveMode === 'grid' ? 'grid' : 'screen', autoQuality: s.autoQuality !== false, ghost: s.ghost !== false, camera: (['classic', 'iso', 'third', 'first', 'visitor'] as const).find((m) => m === s.camera) ?? 'third', horror: s.horror === 0 ? 0 : s.horror === 2 ? 2 : 1, avatar: s.avatar === 'female' ? 'female' : 'male', btnSize: num(s.btnSize, 1, 0.8, 1.4), camSens: num(s.camSens, 1, 0.5, 1.5),
     reducedShake: !!s.reducedShake, reducedFlash: !!s.reducedFlash, subtitles: s.subtitles !== false, haptics: s.haptics !== false,
     hapticIntensity: num(s.hapticIntensity, 1, 0.4, 1), colorblind: !!s.colorblind, textSize: num(s.textSize, 1, 0.9, 1.4), language: 'en',
   };
