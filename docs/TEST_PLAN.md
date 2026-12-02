@@ -6,3 +6,8 @@
 - Unit: 101 checks (World 1 + World 2 data sanity, bot playthrough of all 10 levels, deco/trap anchoring).
 - E2E (Playwright, software WebGL): 3D renderer active, camera-relative movement, `C` cycles the five views, avatar persistence, World 2 listed. Movement-timing tests run in Classic view because software-rendered 3D is too slow for wall-clock timing.
 - Manual (NOT done): real-device GPU performance, scare pacing, readability of traps in the dark, first-person motion comfort.
+
+## 100-level update
+- Unit: all 100 levels run through the geometry bot, anchor and integrity checks (`npm test`).
+- Trap bot: `npm run test:traps [worldId]` (slow). The 90 generated levels were beaten at generation time; hand-built levels 1-10 were beaten in a separate run.
+- Manual TODO: human playtest of difficulty curve, theme readability on phones, real-device performance on the 90+ tile wide levels (e.g. w11-l3).

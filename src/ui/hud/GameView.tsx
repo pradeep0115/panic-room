@@ -4,6 +4,7 @@ import { vibrate } from '../../game/audio/haptics';
 import { createSim, step, TENSION_NAMES, type Sim } from '../../game/engine/sim';
 import { input } from '../../game/input/input';
 import { getLevel, getWorld, nextLevelId } from '../../game/levels';
+import { getTheme } from '../../game/levels/themes';
 import { IsoRenderer, type Focus } from '../../game/render/iso';
 import { GhostRecorder, decodeGhost, ghostAt } from '../../game/engine/ghost';
 import { Renderer3D, webglSupported } from '../../game/render/gl/renderer3d';
@@ -25,7 +26,8 @@ interface Done { res: RunResult; newBest: boolean; ach: string[]; promoted: stri
 
 export function GameView({ levelId, onExit, onLevel }: { key?: string; levelId: string; onExit: () => void; onLevel: (id: string) => void }) {
   const save = useSave();
-  const level = getLevel(levelId)!; const world = getWorld(level.world)!;
+  const level = getLevel(levelId)!; const baseWorld = getWorld(level.world)!;
+  const th = getTheme(save.settings.theme); const world = th.palette ? { ...baseWorld, palette: th.palette } : baseWorld;
   const cvRef = useRef(null as HTMLCanvasElement | null);
   const glRef = useRef(null as HTMLCanvasElement | null);
   const fxRef = useRef(null as HTMLCanvasElement | null);

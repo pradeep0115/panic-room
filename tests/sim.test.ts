@@ -5,6 +5,7 @@ import type { LevelDef } from '../src/game/levels/types';
 import { createSim, step, topOf, type Input, type Sim } from '../src/game/engine/sim';
 import { scoreRun } from '../src/game/scoring/scoring';
 import { normalize, freshSave } from '../src/systems/save/save';
+import { bfs, botPlay, key, type Node } from './botlib';
 
 let pass = 0, fail = 0;
 const ok = (cond: boolean, name: string, extra = '') => {
@@ -177,95 +178,6 @@ console.log('Scoring / save');
 
 // ---------------------------------------------------------------- bot playthrough
 console.log('Bot playthrough (traps disabled, physics real)');
-
-type Node = { x: number; y: number };
-const key = (n: Node) => n.x + ',' + n.y;
-
-function neighbors(s: Sim, n: Node): { n: Node; jump: boolean; dir?: [number, number] }[] {
-  const out: { n: Node; jump: boolean; dir?: [number, number] }[] = [];
-  const here = topOf(s.cells[n.y][n.x]);
-  for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as [number, number][]) {
-    const nx = n.x + dx, ny = n.y + dy;
-    const c = s.cells[ny]?.[nx];
-    if (c && c.kind === 'floor') {
-      if (topOf(c) - here <= 1.0) out.push({ n: { x: nx, y: ny }, jump: topOf(c) - here > 0.35, dir: [dx, dy] });
-    } else if (c && c.kind === 'void') {
-      for (let k = 2; k <= 3; k++) {
-        const tx = n.x + dx * k, ty = n.y + dy * k;
-        const t = s.cells[ty]?.[tx];
-        if (t && t.kind === 'floor' && topOf(t) - here <= 0.3) { out.push({ n: { x: tx, y: ty }, jump: true, dir: [dx, dy] }); break; }
-        if (!t || t.kind !== 'void') break;
-      }
-    }
-  }
-  return out;
-}
-
-function bfs(s: Sim, a: Node, b: Node) {
-  const prev = new Map<string, { from: Node; jump: boolean; dir?: [number, number] }>();
-  const q: Node[] = [a];
-  const seen = new Set([key(a)]);
-  while (q.length) {
-    const cur = q.shift()!;
-    if (key(cur) === key(b)) break;
-    for (const nb of neighbors(s, cur)) {
-      if (seen.has(key(nb.n))) continue;
-      seen.add(key(nb.n));
-      prev.set(key(nb.n), { from: cur, jump: nb.jump, dir: nb.dir });
-      q.push(nb.n);
-    }
-  }
-  if (!seen.has(key(b))) return null;
-  const path: { n: Node; jump: boolean; dir?: [number, number] }[] = [];
-  let c = b;
-  while (key(c) !== key(a)) { const p = prev.get(key(c))!; path.unshift({ n: c, jump: p.jump, dir: p.dir }); c = p.from; }
-  return path;
-}
-
-function botPlay(lvl: LevelDef): { won: boolean; time: number; note: string } {
-  const s = createSim(noTraps(lvl));
-  const find = (ch: string): Node | null => {
-    for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) if (s.level.rows[y][x] === ch) return { x, y };
-    return null;
-  };
-  const start = find('S')!, exit = find('E')!, panel = find('A');
-  const legs: Node[][] = [];
-  const pts = panel ? [start, panel, exit] : [start, exit];
-  const wp: { n: Node; jump: boolean; dir?: [number, number]; interact?: boolean }[] = [];
-  for (let i = 0; i + 1 < pts.length; i++) {
-    const path = bfs(s, pts[i], pts[i + 1]);
-    if (!path) return { won: false, time: 0, note: `no path ${key(pts[i])} -> ${key(pts[i + 1])}` };
-    path.forEach((p, k) => wp.push({ ...p, interact: i === 0 && panel && k === path.length - 1 ? true : undefined }));
-  }
-  void legs;
-  let idx = 0, jumpHeld = false, wasAir = false;
-  let from: Node = start;
-  for (let f = 0; f < 60 * 120 && (s.phase as string) !== 'won'; f++) {
-    const p = s.player;
-    const inp: Input = { mx: 0, my: 0, jump: false, interact: false };
-    if (idx < wp.length) {
-      const w = wp[idx];
-      const tx = w.n.x + 0.5, ty = w.n.y + 0.5;
-      const dx = tx - p.x, dy = ty - p.y, d = Math.hypot(dx, dy);
-      inp.mx = dx / (d || 1); inp.my = dy / (d || 1);
-      if (w.jump && w.dir) {
-        // jump when near the edge of the launch cell
-        const edge = w.dir[0] !== 0 ? (w.dir[0] > 0 ? from.x + 1 - p.x : p.x - from.x) : w.dir[1] > 0 ? from.y + 1 - p.y : p.y - from.y;
-        if (p.grounded && edge < 0.3) jumpHeld = true;
-      }
-      if (!p.grounded) wasAir = true; else if (wasAir) { jumpHeld = false; wasAir = false; }
-      if (jumpHeld) inp.jump = true;
-      if (d < 0.3 && p.grounded) {
-        if (w.interact) inp.interact = true;
-        from = w.n; idx++; jumpHeld = false;
-      }
-    }
-    if (process.env.TRACE === lvl.id && idx >= 11 && f % 3 === 0) console.log(f, 'wp', idx, 'x', p.x.toFixed(2), 'z', p.z.toFixed(2), 'g', p.grounded, 'jh', jumpHeld, 'inp.jump', inp.jump);
-    step(s, inp, 1 / 60);
-    if (s.deaths > 0 && (s.phase as string) === 'dying') return { won: false, time: s.time, note: `died (${s.lastCause}) near ${p.x.toFixed(1)},${p.y.toFixed(1)} wp#${idx}/${wp.length}` };
-  }
-  return { won: (s.phase as string) === 'won', time: s.time, note: (s.phase as string) === 'won' ? '' : `stuck at wp#${idx}/${wp.length} pos ${s.player.x.toFixed(1)},${s.player.y.toFixed(1)}` };
-}
 
 for (const l of ALL_LEVELS) {
   const r = botPlay(l);

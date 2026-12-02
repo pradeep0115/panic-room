@@ -39,5 +39,9 @@ export const totalScore = (save: SaveData) => ALL_LEVELS.reduce((a, l) => a + (s
 export function isUnlocked(save: SaveData, levelId: string): boolean {
   const i = ALL_LEVELS.findIndex((l) => l.id === levelId);
   if (i <= 0) return i === 0;
-  return !!save.levels[ALL_LEVELS[i - 1].id]?.cleared;
+  if (save.levels[ALL_LEVELS[i - 1].id]?.cleared) return true;
+  // a new world opens once at least 5 levels of the previous world are cleared (so one hard level never walls you off)
+  const me = ALL_LEVELS[i], prev = ALL_LEVELS[i - 1];
+  if (me.world !== prev.world) return ALL_LEVELS.filter((l) => l.world === prev.world && save.levels[l.id]?.cleared).length >= 5;
+  return false;
 }

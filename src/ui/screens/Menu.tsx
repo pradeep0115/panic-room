@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { WORLDS, ALL_LEVELS, getLevel } from '../../game/levels';
 import { isUnlocked, rankInfo, rankPoints, totalCleared } from '../../systems/rankings/rankings';
 import { useSave } from '../../systems/save/save';
@@ -119,9 +119,15 @@ export function Worlds({ back, openWorld }: { back: () => void; openWorld: () =>
 
 export function Levels({ back, play }: { back: () => void; play: (id: string) => void }) {
   const save = useSave();
+  const playable = WORLDS.filter((w) => w.playable);
+  const nextUp = ALL_LEVELS.find((l) => isUnlocked(save, l.id) && !save.levels[l.id]?.cleared);
+  const [sel, setSel] = useState(nextUp?.world ?? playable[0].id);
   return (
     <Screen title="LEVEL SELECT" onBack={back} wide>
-      {WORLDS.filter((w) => w.playable).map((w) => (<section key={w.id}><h3 className="worldHead" style={{ color: w.palette.accent }}>{w.name.toUpperCase()}</h3><div className="cards">
+      <div className="worldChips" role="tablist" aria-label="World">
+        {playable.map((w) => { const done = w.levels.filter((l) => save.levels[l.id]?.cleared).length; return (<button key={w.id} type="button" role="tab" aria-selected={w.id === sel} className={`chip ${w.id === sel ? 'on' : ''}`} style={{ ['--wc' as any]: w.palette.accent }} onClick={() => setSel(w.id)}>{w.name.replace(/^The /, '')} {done}/{w.levels.length}</button>); })}
+      </div>
+      {playable.filter((w) => w.id === sel).map((w) => (<section key={w.id}><h3 className="worldHead" style={{ color: w.palette.accent }}>{w.name.toUpperCase()}</h3><div className="cards">
         {w.levels.map((l) => {
           const rec = save.levels[l.id]; const open = isUnlocked(save, l.id);
           return (

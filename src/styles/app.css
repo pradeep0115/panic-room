@@ -129,3 +129,11 @@ button{font:inherit;color:inherit}
 .sexrow{display:flex;gap:8px;margin:8px 0}.sexrow button{flex:1}
 .gcanvas.glc,.gcanvas.fxc{width:100%;height:100%}
 .worldHead{margin:14px 0 6px;letter-spacing:.14em;font-size:.95rem}
+
+.themes{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:8px;width:100%}
+.themeBtn{display:flex;flex-direction:column;gap:6px;align-items:flex-start;padding:8px;border:1px solid #ffffff22;border-radius:8px;background:#ffffff0a;color:inherit;cursor:pointer;text-align:left}
+.themeBtn.on{border-color:var(--accent,#4de1ff);box-shadow:0 0 0 1px var(--accent,#4de1ff) inset;background:#ffffff18}
+.themeBtn .swatch{display:flex;gap:3px}.themeBtn .swatch i{width:18px;height:18px;border-radius:4px;display:block}
+.worldChips{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 12px}
+.chip{padding:6px 10px;border-radius:999px;border:1px solid #ffffff2a;background:#ffffff0a;color:inherit;cursor:pointer;font-size:12px}
+.chip.on{background:var(--wc,#4de1ff);color:#000;border-color:transparent}

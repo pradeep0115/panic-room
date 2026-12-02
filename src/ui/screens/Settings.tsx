@@ -1,3 +1,4 @@
+import { THEMES } from '../../game/levels/themes';
 import { useState } from 'react';
 import { audio } from '../../game/audio/audio';
 import { hapticsSupported, vibrate } from '../../game/audio/haptics';
@@ -17,6 +18,7 @@ export function SettingsView({ back, inGame }: { back: () => void; inGame?: bool
         {tab === 'gfx' && (<>
           <Row label="Quality" hint="Changes shadows, particles, glow and resolution"><Seg label="quality" value={s.quality} options={[{ v: 'low', l: 'LOW' }, { v: 'medium', l: 'MEDIUM' }, { v: 'high', l: 'HIGH' }]} onChange={(v) => set(presetFor(v))} /></Row>
           <Row label="Auto-adjust quality" hint="Lowers graphics if the frame rate can't be held"><Toggle label="auto quality" on={s.autoQuality} onChange={(v) => set({ autoQuality: v })} /></Row>
+          <Row label="Colour theme" hint="Recolours floors, walls and lights. Auto uses each world's own look. Applies when a level starts"><div className="themes">{THEMES.map((t) => (<button key={t.id} type="button" className={`themeBtn ${s.theme === t.id ? 'on' : ''}`} aria-pressed={s.theme === t.id} onClick={() => set({ theme: t.id })}><span className="swatch">{(t.palette ? [t.palette.floor, t.palette.wall, t.palette.accent, t.palette.danger] : ['#3b4452', '#4a3328', '#7dff9a', '#ff4fd8']).map((c, i) => <i key={i} style={{ background: c }} />)}</span><small>{t.name}</small></button>))}</div></Row>
           <Row label="Shadows"><Toggle label="shadows" on={s.shadows} onChange={(v) => set({ shadows: v })} /></Row>
           <Row label="Effects" hint="Particles, glow, fog"><Seg label="effects" value={s.effects} options={[{ v: 0, l: 'MIN' }, { v: 1, l: 'STD' }, { v: 2, l: 'MAX' }]} onChange={(v) => set({ effects: v })} /></Row>
           <Row label="Resolution scale"><Slider label="resolution" min={0.5} max={1} step={0.25} value={s.resScale} onChange={(v) => set({ resScale: v })} /></Row>

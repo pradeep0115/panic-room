@@ -1,9 +1,10 @@
 import { WORLD_1, LEVELS_W1 } from './world1';
 import { WORLD_2, LEVELS_W2 } from './world2';
+import { GENERATED_WORLDS } from './worlds3to10';
 import type { LevelDef, WorldDef } from './types';
 
 /** Planned worlds are listed (locked, "coming soon") but not playable yet. */
-const planned = (id: string, name: string, tagline: string, color: string): WorldDef => ({
+export const planned = (id: string, name: string, tagline: string, color: string): WorldDef => ({
   id,
   name,
   tagline,
@@ -17,12 +18,10 @@ const planned = (id: string, name: string, tagline: string, color: string): Worl
 export const WORLDS: WorldDef[] = [
   WORLD_1,
   WORLD_2,
-  planned('factory', 'The Chaos Factory', 'The machines never sleep.', '#9a6a1a'),
-  planned('glitch', 'The Glitch Dimension', 'Reality has bugs.', '#a63cff'),
-  planned('nightmare', 'The Final Nightmare', 'There is no exit. Probably.', '#8b0f1c'),
+  ...GENERATED_WORLDS,
 ];
 
-export const ALL_LEVELS: LevelDef[] = [...LEVELS_W1, ...LEVELS_W2];
+export const ALL_LEVELS: LevelDef[] = [...LEVELS_W1, ...LEVELS_W2, ...GENERATED_WORLDS.flatMap((w) => w.levels)];
 export const getLevel = (id: string): LevelDef | undefined => ALL_LEVELS.find((l) => l.id === id);
 export const getWorld = (id: string): WorldDef | undefined => WORLDS.find((w) => w.id === id);
 export const nextLevelId = (id: string): string | null => {

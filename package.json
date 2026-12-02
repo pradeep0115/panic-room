@@ -10,6 +10,8 @@
     "build": "node build.mjs",
     "preview": "node build.mjs --serve-only",
     "test": "tsx tests/sim.test.ts",
+    "test:traps": "tsx tests/levels.trap.ts",
+    "gen:levels": "tsx tools/genlevels.ts merge",
     "e2e": "node tests/e2e.mjs",
     "typecheck": "tsc --noEmit"
   },
