@@ -13,6 +13,7 @@ export function App() {
   const [scr, setScr] = useState('splash');
   const stack = useRef([] as string[]);
   const [levelId, setLevelId] = useState('w1-l1');
+  const [worldSel, setWorldSel] = useState(undefined as string | undefined);
   const [unlocked, setUnlocked] = useState(false);
   const [offline, setOffline] = useState(typeof navigator !== 'undefined' && navigator.onLine === false);
   const [offlineSeen, setOfflineSeen] = useState(false);
@@ -56,9 +57,9 @@ export function App() {
     case 'splash': view = <Splash onDone={() => root(save.firstRunDone ? 'menu' : 'welcome')} />; break;
     case 'welcome': view = <Welcome onStart={() => go('setup')} onSettings={() => go('settings')} onPrivacy={() => go('privacy')} onTerms={() => go('terms')} />; break;
     case 'setup': view = <Setup onDone={() => root('menu')} />; break;
-    case 'menu': view = <Menu nav={go} play={play} />; break;
-    case 'worlds': view = <Worlds back={back} openWorld={() => go('levels')} />; break;
-    case 'levels': view = <Levels back={back} play={play} />; break;
+    case 'menu': view = <Menu nav={(s: string) => { if (s === 'levels') setWorldSel(undefined); go(s); }} play={play} />; break;
+    case 'worlds': view = <Worlds back={back} openWorld={(id: string) => { setWorldSel(id); go('levels'); }} />; break;
+    case 'levels': view = <Levels back={back} play={play} world={worldSel} />; break;
     case 'ranks': view = <Ranks back={back} />; break;
     case 'ach': view = <Achievements back={back} />; break;
     case 'char': view = <Character back={back} />; break;

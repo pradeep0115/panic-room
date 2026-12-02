@@ -3,7 +3,7 @@ import { WORLDS, ALL_LEVELS, getLevel } from '../../game/levels';
 import { isUnlocked, rankInfo, rankPoints, totalCleared } from '../../systems/rankings/rankings';
 import { useSave } from '../../systems/save/save';
 import { SKINS } from '../../systems/achievements/achievements';
-import { Btn, Runner, Screen, Stars, fmtTime } from '../components/ui';
+import { Btn, Runner, Screen, Stars, TokenBar, fmtTime } from '../components/ui';
 import { AVATARS } from './Boot';
 
 /** Animated atmospheric backdrop: fog, particles, flickering light, a far door and a lurking figure. */
@@ -72,6 +72,7 @@ export function Menu({ nav, play }: { nav: (s: string) => void; play: (id: strin
             </div>
             <Runner body={skin.body} accent={skin.accent} size={56} />
           </div>
+          <div style={{ marginTop: 10 }}><TokenBar /></div>
         </section>
         <nav className="menuBtns" aria-label="main menu">
           <Btn kind="primary" sub={started ? getLevel(cont)?.name : 'Begin'} onClick={() => play(cont)}>CONTINUE</Btn>
@@ -89,7 +90,7 @@ export function Menu({ nav, play }: { nav: (s: string) => void; play: (id: strin
   );
 }
 
-export function Worlds({ back, openWorld }: { back: () => void; openWorld: () => void }) {
+export function Worlds({ back, openWorld }: { back: () => void; openWorld: (id: string) => void }) {
   const save = useSave();
   return (
     <Screen title="WORLDS" onBack={back} wide>
@@ -106,7 +107,7 @@ export function Worlds({ back, openWorld }: { back: () => void; openWorld: () =>
                   <p>{w.intro}</p>
                   <small className="muted">Reward: {w.reward}</small>
                   <div className="meter"><i style={{ width: `${(done / w.levels.length) * 100}%` }} /></div>
-                  <Btn kind="primary" onClick={openWorld} sub={`${done}/${w.levels.length} cleared`}>ENTER</Btn>
+                  <Btn kind="primary" onClick={() => openWorld(w.id)} sub={`${done}/${w.levels.length} cleared`}>ENTER</Btn>
                 </>
               ) : (<p className="soon">🔒 COMING SOON — not built yet. Worlds unlock through progression once they ship.</p>)}
             </article>
@@ -117,13 +118,14 @@ export function Worlds({ back, openWorld }: { back: () => void; openWorld: () =>
   );
 }
 
-export function Levels({ back, play }: { back: () => void; play: (id: string) => void }) {
+export function Levels({ back, play, world }: { back: () => void; play: (id: string) => void; world?: string }) {
   const save = useSave();
   const playable = WORLDS.filter((w) => w.playable);
   const nextUp = ALL_LEVELS.find((l) => isUnlocked(save, l.id) && !save.levels[l.id]?.cleared);
-  const [sel, setSel] = useState(nextUp?.world ?? playable[0].id);
+  const [sel, setSel] = useState(world ?? nextUp?.world ?? playable[0].id);
   return (
     <Screen title="LEVEL SELECT" onBack={back} wide>
+      <div style={{ marginBottom: 10 }}><TokenBar /><small className="muted" style={{ display: 'block', marginTop: 4 }}>Each level run costs 1 ⚡ and gives you 6 respawns. Burn another token for 6 more.</small></div>
       <div className="worldChips" role="tablist" aria-label="World">
         {playable.map((w) => { const done = w.levels.filter((l) => save.levels[l.id]?.cleared).length; return (<button key={w.id} type="button" role="tab" aria-selected={w.id === sel} className={`chip ${w.id === sel ? 'on' : ''}`} style={{ ['--wc' as any]: w.palette.accent }} onClick={() => setSel(w.id)}>{w.name.replace(/^The /, '')} {done}/{w.levels.length}</button>); })}
       </div>
@@ -131,13 +133,13 @@ export function Levels({ back, play }: { back: () => void; play: (id: string) =>
         {w.levels.map((l) => {
           const rec = save.levels[l.id]; const open = isUnlocked(save, l.id);
           return (
-            <article key={l.id} className={`card level ${open ? '' : 'locked'}`}>
+            <article key={l.id} className={`card level ${open ? '' : 'locked'} ${l.horror ? 'horror' : ''}`}>
               <div className="lnum">{l.index}</div>
               <h3>{l.name}</h3>
               <div className="pips" aria-label={`difficulty ${l.difficulty} of 5`}>{Array.from({ length: 5 }, (_, i) => <i key={i} className={i < l.difficulty ? 'on' : ''} />)}</div>
               <Stars n={rec?.bestStars ?? 0} />
               <small className="muted">{rec?.cleared ? `Best ${fmtTime(rec.bestTime)} · ${rec.bestScore} pts · ${rec.fewestDeaths ?? 0} deaths` : open ? `Target ${l.timeTarget}s` : 'Clear the previous level to unlock'}</small>
-              <small className="tags">{l.trapTypes.join(' · ')}</small>
+              <small className="tags">{l.horror ? <b className="hTag">☠ HORROR · </b> : null}{l.trapTypes.filter((t) => t !== 'HORROR').join(' · ')}</small>
               <Btn kind={open ? 'primary' : ''} disabled={!open} onClick={() => play(l.id)}>{open ? (rec?.cleared ? 'REPLAY' : 'PLAY') : '🔒 LOCKED'}</Btn>
             </article>
           );

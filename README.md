@@ -47,3 +47,9 @@ Deploy: upload `dist/` to any static HTTPS host (Vercel: framework "Other", outp
 - **Level select** has a chip per world. A world opens once 5 levels of the previous world are cleared.
 - **Validation:** `npm test` (736 checks: every level is physically completable with traps off, anchors, clues, ids) and `npm run test:traps` (look-ahead bot must beat every level with traps ON, up to 5 tries). `docs/LEVEL_REPORT.md` lists per-level bot results. Bot results are a fairness proxy, not a human playtest.
 - Regenerate: `npx tsx tools/genlevels.ts <3..11>` then `npm run gen:levels`.
+
+## What's new (tokens + horror update)
+- **Tokens & respawns.** Every level run (start, restart, replay, next level) costs 1 token. Each token gives 6 respawns; on the 7th death you choose: burn 1 more token for 6 more respawns, or give up. Max 10 tokens, +1 every 2 minutes (full recharge from 0 = 20 min; tokens also regenerate while the game is closed). R now opens the pause menu so restarts never cost a token by accident. The wallet is local-only: a player can reset it by clearing site data, which is fine for a no-ads, no-purchases game but is not anti-cheat.
+- **10 HORROR levels** (w2-l2 and level 6 of worlds 3-11). Same fair, bot-validated layouts, but forced darkness, sudden blackouts with a pale shape, early jump scares, heartbeat and whispers. Cosmetic only. Settings > Controls > Horror levels: OFF / MILD / FULL. Reduced-flash mode still removes flashing.
+- Fixes: Settings theme picker layout (squashed tab bar), world ENTER now opens that world, Levels screen shows a tab per world.
+- Tests: `npm test` (749), `npm run test:e2e` (original suite + `tests/e2e_tokens.mjs`).

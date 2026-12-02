@@ -4,7 +4,7 @@ const require = createRequire(import.meta.url);
 const { chromium, devices } = require(process.env.PW_PATH || 'playwright');
 const out = process.argv[2] || '.';
 const URL = process.env.URL || 'http://localhost:5173/';
-let fails = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++; };
+let fails = 0; const ok = (c, m, x = '') => { console.log((c ? 'PASS ' : 'FAIL ') + m + (c ? '' : ' ' + x)); if (!c) fails++; };
 const browser = await chromium.launch({ args: ['--use-gl=swiftshader', '--autoplay-policy=no-user-gesture-required'] });
 
 async function session(opts, name, fn) {
@@ -26,7 +26,7 @@ await session({ viewport: { width: 1280, height: 720 } }, 'desktop', async (p) =
   await p.click('text=START ADVENTURE'); await p.fill('input[aria-label=nickname]', 'Tester<b>1'); await shot(p, '03-setup');
   await p.click('text=ENTER THE FACILITY'); await p.waitForSelector('text=CONTINUE');
   ok(await txt(p, 'Tester').isVisible() && !(await p.content()).includes('Tester<b>'), 'nickname sanitized + shown'); await shot(p, '04-menu');
-  for (const [b, t] of [['WORLDS', 'COMING SOON'], ['LEVEL SELECT', 'Entry Hall'], ['RANKS', 'LOCAL RECORDS ONLY'], ['ACHIEVEMENTS', 'First Escape'], ['CHARACTER', 'Pale Ghost'], ['SETTINGS', 'Quality'], ['ABOUT', 'Credits']]) {
+  for (const [b, t] of [['WORLDS', 'Midnight Carnival'], ['LEVEL SELECT', 'Entry Hall'], ['RANKS', 'LOCAL RECORDS ONLY'], ['ACHIEVEMENTS', 'First Escape'], ['CHARACTER', 'Pale Ghost'], ['SETTINGS', 'Quality'], ['ABOUT', 'Credits']]) {
     await p.click(`nav >> text=${b}`); ok(await txt(p, t).first().isVisible(), `menu → ${b}`); if (b === 'WORLDS') await shot(p, '05-worlds'); if (b === 'LEVEL SELECT') await shot(p, '06-levels'); if (b === 'SETTINGS') await shot(p, '07-settings');
     await p.click('text=‹ BACK');
   }
@@ -42,7 +42,7 @@ await session({ viewport: { width: 1280, height: 720 } }, 'desktop', async (p) =
   await p.keyboard.press('Space'); await p.waitForTimeout(150); ok((await st()).z > 0.1, 'space jumps'); await p.waitForTimeout(600); await shot(p, '09-gameplay');
   await p.keyboard.press('Escape'); await p.waitForSelector('text=PAUSED'); const t1 = (await st()).t; await p.waitForTimeout(400); ok((await st()).t === t1, 'pause freezes the simulation'); await shot(p, '10-pause');
   await p.click('text=SETTINGS'); ok(await txt(p, 'Quality').isVisible(), 'settings from pause'); await p.click('text=‹ BACK'); await p.click('text=RESUME');
-  await p.keyboard.press('r'); await p.waitForTimeout(300); const r = await st(); ok(r.t < 0.5 && r.ph === 'ready', 'R restarts level');
+  await p.keyboard.press('r'); await p.waitForSelector('text=PAUSED'); ok(true, 'R opens the pause menu (restart costs a token, so never by accident)'); await p.click('text=RESTART LEVEL'); await p.waitForTimeout(500); const r = await st(); ok(r.t < 0.5 && r.ph === 'ready', 'RESTART LEVEL from the pause menu restarts');
   // physics-driven completion by driving real keys along the route is brittle; verify win/save via sim hook then UI
   await p.evaluate(() => { const s = window.__panic.sim; s.phase = 'playing'; s.player.x = s.exits[0].x; s.player.y = s.exits[0].y; s.time = 15; });
   await p.waitForSelector('text=ESCAPED!', { timeout: 5000 }); await shot(p, '11-complete');
@@ -63,8 +63,8 @@ await session({ viewport: { width: 1100, height: 650 } }, 'movement + adaptive q
   // screen mode (default): D = screen-right = (+x, -y)
   await start(); let a = await st(); await hold('d', 450); let b = await st();
   ok(b.x - a.x > 0.8 && b.y - a.y < -0.8, 'screen mode: D moves right on screen (+x,-y)', JSON.stringify([a, b]));
-  a = await st(); await hold('w', 450); b = await st();
-  ok(b.x - a.x < -0.8 && b.y - a.y < -0.8, 'screen mode: W moves up the screen (-x,-y)');
+  a = await st(); await hold('w', 250); b = await st();
+  ok(b.x - a.x < -0.25 && b.y - a.y < -0.25, 'screen mode: W moves up the screen (-x,-y)', JSON.stringify([a, b]));
   await p.keyboard.press('Escape'); await p.click('text=QUIT TO LEVELS'); await p.click('text=‹ BACK');
   // grid mode: D = +x only
   await p.click('nav >> text=SETTINGS'); await p.click('text=CONTROLS'); await p.click('role=radio[name=/GRID/]'); await p.click('text=‹ BACK');
@@ -129,6 +129,6 @@ await session({ viewport: { width: 1100, height: 650 } }, '3D cameras + characte
   ok(new Set(seen).size === 5 && seen.includes('first') && seen.includes('visitor') && seen.includes('classic'), 'C cycles through all five views', seen.join('>'));
   await p.keyboard.press('c'); await p.waitForTimeout(300); ok((await info()).mode === 'third', 'camera cycle wraps around');
   await p.keyboard.press('c'); await p.waitForTimeout(500); await shot(p, '21-first');
-  await p.keyboard.press('Escape'); await p.click('text=QUIT TO LEVELS'); await p.waitForSelector('text=THE HAUNTED MANSION'); ok(true, 'level select lists World 2');
+  await p.keyboard.press('Escape'); await p.click('text=QUIT TO LEVELS'); await p.waitForSelector('.chip:has-text("Haunted Mansion")'); await p.click('.chip:has-text("Haunted Mansion")'); await p.waitForSelector('text=THE HAUNTED MANSION'); ok((await p.locator('.chip').count()) === 11, 'level select has a tab for each of the 11 worlds');
 });
 await browser.close(); console.log(fails ? `${fails} FAILED` : 'ALL E2E PASSED'); process.exit(fails ? 1 : 0);

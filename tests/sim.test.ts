@@ -6,6 +6,7 @@ import { createSim, step, topOf, type Input, type Sim } from '../src/game/engine
 import { scoreRun } from '../src/game/scoring/scoring';
 import { normalize, freshSave } from '../src/systems/save/save';
 import { bfs, botPlay, key, type Node } from './botlib';
+import { settle, view, REGEN_MS } from '../src/systems/wallet/wallet';
 
 let pass = 0, fail = 0;
 const ok = (cond: boolean, name: string, extra = '') => {
@@ -221,6 +222,29 @@ import { GhostRecorder, decodeGhost, ghostAt } from '../src/game/engine/ghost';
   ok(decodeGhost('zz,!!,1') === null && decodeGhost('') === null && decodeGhost(null) === null, 'corrupt ghost data is rejected');
   r.sample(0.0, { x: 1, y: 1, z: 0, face: 0 });
   ok((decodeGhost(r.encode()) ?? []).length === 0 || (decodeGhost(r.encode()) ?? []).length < 8, 'restarting an attempt clears the recording');
+}
+
+console.log('Token wallet');
+{
+  const T0 = 1_000_000_000_000;
+  ok(settle({ tokens: 10, at: T0 }, T0 + 5e6).tokens === 10, 'full wallet stays at 10');
+  ok(settle({ tokens: 0, at: T0 }, T0 + REGEN_MS - 1).tokens === 0, 'no token before 2 minutes');
+  ok(settle({ tokens: 0, at: T0 }, T0 + REGEN_MS).tokens === 1, 'one token after 2 minutes');
+  ok(settle({ tokens: 0, at: T0 }, T0 + REGEN_MS * 10).tokens === 10, 'full recharge from empty takes 20 minutes');
+  ok(settle({ tokens: 0, at: T0 }, T0 + REGEN_MS * 99).tokens === 10, 'never exceeds 10');
+  ok(settle({ tokens: 3, at: T0 + 5000 }, T0).tokens === 3, 'clock moved backwards never mints tokens');
+  const v = view({ tokens: 4, at: T0 }, T0 + 30_000);
+  ok(v.tokens === 4 && v.msToNext === REGEN_MS - 30_000 && v.msToFull === REGEN_MS - 30_000 + 5 * REGEN_MS, 'countdown to next and to full');
+  const sv = normalize({ wallet: { tokens: 999, at: 'x' } }); ok(sv.wallet.tokens === 10, 'corrupt wallet is clamped');
+  ok(normalize({ wallet: { tokens: -4, at: 1 } }).wallet.tokens === 0, 'negative tokens clamp to 0');
+  ok(freshSave().wallet.tokens === 10, 'a new player starts with 10 tokens');
+}
+console.log('Horror levels');
+{
+  const hz = ALL_LEVELS.filter((l) => l.horror);
+  ok(hz.length === 10, `10 horror levels flagged (got ${hz.length})`);
+  ok(hz.every((l) => l.trapTypes[0] === 'HORROR' && l.intro.length > 20), 'horror levels have tags and their own intro');
+  ok(new Set(hz.map((l) => l.world)).size === hz.length, 'at most one horror level per world');
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

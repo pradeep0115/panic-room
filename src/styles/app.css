@@ -137,3 +137,14 @@ button{font:inherit;color:inherit}
 .worldChips{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 12px}
 .chip{padding:6px 10px;border-radius:999px;border:1px solid #ffffff2a;background:#ffffff0a;color:inherit;cursor:pointer;font-size:12px}
 .chip.on{background:var(--wc,#4de1ff);color:#000;border-color:transparent}
+
+.hearts{color:#ff4a5a;font-size:11px;letter-spacing:1px;margin-left:6px}
+.bigTok{font-size:34px;font-weight:800;color:#ffd24d;letter-spacing:1px}
+.warnH{color:#ff6b6b;font-weight:700;border:1px solid #ff4a5a66;background:#2a0508aa;padding:8px 12px;border-radius:8px;max-width:520px}
+.tokenBar{display:flex;align-items:center;gap:10px;padding:6px 12px;border-radius:999px;background:#ffffff10;border:1px solid #ffffff22;font-size:13px}
+.tokenBar .pips{display:flex;gap:3px}.tokenBar .pips i{width:8px;height:14px;border-radius:2px;background:#ffffff22}.tokenBar .pips i.on{background:#ffd24d;box-shadow:0 0 6px #ffd24d88}
+.tag.horror,.hTag{color:#ff5a64;font-weight:800;letter-spacing:1px}
+.card.level.horror{border-color:#ff4a5a88;box-shadow:0 0 18px #ff4a5a33 inset}
+
+.row.full{flex-direction:column;align-items:stretch}.row.full .rowR{width:100%}
+.tabs{flex-shrink:0}.tabs button{flex-shrink:0}

@@ -44,6 +44,9 @@ export class Renderer3D {
   private watcher = { on: false, x: 0, y: 0, t: 0, seen: 0, kind: 0, until: 0 };
   private nextWatch = 8; private lastScare = -99; private scareFlash = 0; private rng = 1; private eyes: { x: number; y: number; z: number; ph: number }[] = [];
   onScare: ((kind: 'watch' | 'jump') => void) | null = null;
+  /** 0 normal, 1 = horror level (mild), 2 = horror level (full): more frequent watchers, blackouts, early jump scares */
+  fear = 0;
+  private blackout = 0; private nextBlackout = 0;
   private emit = { st: new Stack() };
   public lost = false;
   private ghostAnim = 0;
@@ -111,7 +114,7 @@ export class Renderer3D {
     sig = nonOk.toFixed(2) + '|' + closed.toFixed(2);
     if (this.meshSim === sim && sig === this.sig) return;
     if (this.meshSim !== sim) {
-      this.cam = newCam(); this.snap = true; this.watcher.on = false; this.nextWatch = 7; this.lastScare = -99;
+      this.cam = newCam(); this.snap = true; this.watcher.on = false; this.nextWatch = 7; this.lastScare = -99; this.nextBlackout = 0; this.blackout = 0;
       let h = 7; for (const ch of sim.level.id) h = (h * 31 + ch.charCodeAt(0)) >>> 0; this.rng = h || 1;
       // eyes that watch from the abyss (cosmetic)
       this.eyes = [];
@@ -149,7 +152,7 @@ export class Renderer3D {
     // camera basis for billboards
     const rx = view[0], ry = view[4], rz = view[8], ux = view[1], uy = view[5], uz = view[9];
 
-    const horror = S.horror ?? 1;
+    const horror = this.fear > 0 ? 2 : (S.horror ?? 1);
     const tl = sim.tensionLevel;
     const pal = world.palette;
     const dyn = this.dyn, fxb = this.fxb, shb = this.shb; dyn.clear(); fxb.clear(); shb.clear();
@@ -451,11 +454,11 @@ export class Renderer3D {
       const dx = w.x - p.x, dy = w.y - p.y, d = Math.hypot(dx, dy);
       const ang = Math.abs(((Math.atan2(dy, dx) - lookYaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI);
       if (ang < 0.4 && d < 13) w.seen += dt; else w.seen = Math.max(0, w.seen - dt * 0.5);
-      if (w.seen > (w.kind === 1 ? 0.25 : 0.7) || d < 3.2 || now > w.until) { w.on = false; this.nextWatch = now + 9 + this.rand() * 10 - tl * 1.5; }
+      if (w.seen > (w.kind === 1 ? 0.25 : 0.7) || d < 3.2 || now > w.until) { w.on = false; this.nextWatch = now + (this.fear ? 4 + this.rand() * 5 : 9 + this.rand() * 10) - tl * 1.5; }
       return;
     }
-    if (now < this.nextWatch || sim.time < 6) return;
-    const jump = tl >= 3 && horror >= 2 && now - this.lastScare > 40 && this.rand() < 0.35;
+    if (now < this.nextWatch || sim.time < (this.fear ? 3 : 6)) return;
+    const jump = (this.fear === 2 ? (tl >= 1 && now - this.lastScare > 14 && this.rand() < 0.5) : (tl >= 3 && horror >= 2 && now - this.lastScare > 40 && this.rand() < 0.35)) && this.fear < 3 && (this.fear === 2 || horror >= 2);
     for (let i = 0; i < 30; i++) {
       const d = jump ? 4.2 : 8 + this.rand() * 5; const a = jump ? lookYaw + (this.rand() - 0.5) * 0.5 : this.rand() * Math.PI * 2;
       const x = p.x + Math.cos(a) * d, y = p.y + Math.sin(a) * d; const c = sim.cells[Math.floor(y)]?.[Math.floor(x)];
@@ -493,6 +496,11 @@ export class Renderer3D {
       ctx.fillStyle = 'rgba(180,60,255,0.08)'; ctx.fillRect(0, 0, W, H);
       const lines = S.reducedFlash ? 3 : 9;
       for (let i = 0; i < lines; i++) { const y = noise(Math.floor(now * 12) * 7 + i) * H; ctx.fillStyle = i % 2 ? 'rgba(80,255,240,0.14)' : 'rgba(255,80,220,0.14)'; ctx.fillRect(0, y, W, 2 + noise(i + Math.floor(now * 12)) * 5); }
+    }
+    if (this.fear > 0 && sim.phase === 'playing') {
+      if (this.nextBlackout === 0) this.nextBlackout = now + 8; // horror levels: sudden blackouts with a pale shape in the dark
+      if (now > this.nextBlackout && this.blackout <= 0) { this.blackout = this.fear === 2 ? 0.55 : 0.3; this.nextBlackout = now + (this.fear === 2 ? 9 : 16) + this.rand() * 9; if (this.fear === 2) this.onScare?.('watch'); }
+      if (this.blackout > 0) { ctx.fillStyle = `rgba(0,0,0,${Math.min(0.96, this.blackout * 2.2)})`; ctx.fillRect(0, 0, W, H); if (this.fear === 2 && this.blackout < 0.4 && !S.reducedFlash) { ctx.fillStyle = 'rgba(210,225,230,0.16)'; ctx.beginPath(); ctx.ellipse(W * (0.3 + 0.4 * noise(Math.floor(now * 3))), H * 0.55, W * 0.035, H * 0.2, 0, 0, 7); ctx.fill(); } this.blackout -= 1 / 60; }
     }
     if (this.scareFlash > 0) { if (!S.reducedFlash) { ctx.fillStyle = `rgba(255,255,255,${this.scareFlash * 0.35})`; ctx.fillRect(0, 0, W, H); } this.scareFlash = Math.max(0, this.scareFlash - 0.12); }
     if (sim.phase === 'dying') {

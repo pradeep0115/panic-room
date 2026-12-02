@@ -77,6 +77,8 @@ export interface LevelDef {
   /** exit stays locked until the alarm panel is used */
   locksExit?: boolean;
   tutorial?: boolean;
+  /** special horror level: plays in forced darkness with extra (cosmetic-only) scares */
+  horror?: boolean;
   trapTypes: string[];
 }
 

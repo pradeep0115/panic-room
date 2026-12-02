@@ -1,3 +1,4 @@
+import { useWallet, fmtMs, MAX_TOKENS } from '../../systems/wallet/wallet';
 import { audio } from '../../game/audio/audio';
 
 export function Btn({ children, onClick, kind = '', disabled = false, sub, style }: { children?: any; onClick?: () => void; kind?: string; disabled?: boolean; sub?: string; style?: any }) {
@@ -22,9 +23,9 @@ export function Screen({ title, onBack, children, right, wide }: { title: string
   );
 }
 
-export function Row({ label, hint, children }: { label: string; hint?: string; children?: any }) {
+export function Row({ label, hint, children, full }: { label: string; hint?: string; children?: any; full?: boolean }) {
   return (
-    <div className="row">
+    <div className={`row ${full ? 'full' : ''}`}>
       <div className="rowL"><b>{label}</b>{hint ? <small>{hint}</small> : null}</div>
       <div className="rowR">{children}</div>
     </div>
@@ -80,5 +81,17 @@ export function Runner({ body, accent, size = 96 }: { body: string; accent: stri
       <path d="M12 52 q-6 14 4 24" stroke={body} strokeWidth="8" strokeLinecap="round" fill="none" />
       <path d="M68 52 q6 14 -4 24" stroke={body} strokeWidth="8" strokeLinecap="round" fill="none" />
     </svg>
+  );
+}
+
+/** Play tokens: pips + countdown to the next token. */
+export function TokenBar() {
+  const w = useWallet();
+  return (
+    <div className="tokenBar" role="status" aria-label={`${w.tokens} of ${MAX_TOKENS} tokens`}>
+      <span>⚡ <b>{w.tokens}</b>/{MAX_TOKENS}</span>
+      <span className="pips">{Array.from({ length: MAX_TOKENS }, (_, i) => <i key={i} className={i < w.tokens ? 'on' : ''} />)}</span>
+      <small className="muted">{w.full ? 'FULL' : `+1 in ${fmtMs(w.msToNext)}`}</small>
+    </div>
   );
 }

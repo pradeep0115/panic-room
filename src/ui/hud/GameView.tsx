@@ -5,6 +5,7 @@ import { createSim, step, TENSION_NAMES, type Sim } from '../../game/engine/sim'
 import { input } from '../../game/input/input';
 import { getLevel, getWorld, nextLevelId } from '../../game/levels';
 import { getTheme } from '../../game/levels/themes';
+import { spendToken, useWallet, fmtMs, RESPAWNS_PER_TOKEN, MAX_TOKENS } from '../../systems/wallet/wallet';
 import { IsoRenderer, type Focus } from '../../game/render/iso';
 import { GhostRecorder, decodeGhost, ghostAt } from '../../game/engine/ghost';
 import { Renderer3D, webglSupported } from '../../game/render/gl/renderer3d';
@@ -45,11 +46,22 @@ export function GameView({ levelId, onExit, onLevel }: { key?: string; levelId: 
   const [done, setDone] = useState(null as Done | null);
   const [runKey, setRunKey] = useState(0);
   const [intro, setIntro] = useState(true);
+  const wal = useWallet();
+  const paidRef = useRef('');
+  const livesRef = useRef(RESPAWNS_PER_TOKEN);
+  const [lives, setLives] = useState(RESPAWNS_PER_TOKEN);
+  const [blocked, setBlocked] = useState(false);
+  const [outLives, setOutLives] = useState(false);
+  const burnRef = useRef(() => {});
 
   const setPause = (p: boolean) => { pausedRef.current = p; setPaused(p); if (p) { input.clear(); audio.suspend(); } else audio.resume(); };
 
   useEffect(() => {
     const cv = cvRef.current!; const wrap = wrapRef.current!;
+    // one token per level run (start, restart, replay, next level); 6 respawns per token
+    const payKey = `${levelId}:${runKey}`;
+    if (paidRef.current !== payKey) { if (!spendToken()) { setBlocked(true); return; } paidRef.current = payKey; }
+    setBlocked(false); setOutLives(false); livesRef.current = RESPAWNS_PER_TOKEN; setLives(RESPAWNS_PER_TOKEN);
     const sim = createSim(level); simRef.current = sim;
     const rd = new IsoRenderer(cv);
     let r3: Renderer3D | null = null;
@@ -68,6 +80,7 @@ export function GameView({ levelId, onExit, onLevel }: { key?: string; levelId: 
         fit();
       }
     };
+    if (r3) r3.fear = level.horror ? settingsRef.current.horrorLevels : 0;
     if (r3) r3.onScare = (k) => { audio.play(k === 'jump' ? 'scare' : 'whisper'); if (k === 'jump') vibrate([40, 30, 80], settingsRef.current.haptics, settingsRef.current.hapticIntensity); };
     input.onCamera = () => {
       const cur = modeNow(); const avail = CAM_ORDER.filter((m) => r3 || m === 'classic'); const nx = avail[(avail.indexOf(cur) + 1) % avail.length];
@@ -78,7 +91,8 @@ export function GameView({ levelId, onExit, onLevel }: { key?: string; levelId: 
     updateSave((d) => { const r = d.levels[level.id] ?? emptyRecord(); r.attempts++; d.levels[level.id] = r; });
     audio.configure(settingsRef.current); audio.startBed('game'); input.attach();
     input.onPause = () => { if (!over) setPause(!pausedRef.current); };
-    input.onRestart = () => { if (!over) setRunKey((k: number) => k + 1); };
+    input.onRestart = () => { if (!over) setPause(true); }; // R opens the pause menu: restarting costs a token, never by accident
+    burnRef.current = () => { if (!spendToken()) return; livesRef.current = RESPAWNS_PER_TOKEN; setLives(RESPAWNS_PER_TOKEN); setOutLives(false); pausedRef.current = false; };
 
     const fit = () => { const S = settingsRef.current; rd.resize(wrap.clientWidth, wrap.clientHeight, devicePixelRatio || 1, S.resScale); rd.snapCamera(); r3?.resize(wrap.clientWidth, wrap.clientHeight, devicePixelRatio || 1, S.resScale); r3?.snapCamera(); };
     // look controls: drag (mouse or touch) anywhere that is not a control; pointer-lock in first person
@@ -106,6 +120,8 @@ export function GameView({ levelId, onExit, onLevel }: { key?: string; levelId: 
         else if (e.t === 'banner') { setBanner({ text: e.text, sub: e.sub, tone: e.tone }); clearTimeout(bannerTimer); bannerTimer = window.setTimeout(() => setBanner(null), e.ms); }
         else if (e.t === 'died') {
           setDying(e.cause); setTimeout(() => setDying(''), 1100);
+          if (livesRef.current > 0) { livesRef.current--; setLives(livesRef.current); if (livesRef.current === 0) { setBanner({ text: 'LAST RESPAWN', sub: 'The next death costs a token to continue', tone: 'warn' }); clearTimeout(bannerTimer); bannerTimer = window.setTimeout(() => setBanner(null), 2600); } }
+          else { pausedRef.current = true; input.clear(); setOutLives(true); }
           updateSave((d) => { d.stats.totalDeaths++; d.stats.longestSurvival = Math.max(d.stats.longestSurvival, sim.survivalBest); });
         } else if (e.t === 'panic') { audio.play('alarm'); }
         else if (e.t === 'won') {
@@ -181,7 +197,7 @@ export function GameView({ levelId, onExit, onLevel }: { key?: string; levelId: 
       if (shownMode !== 'classic' && r3) r3.draw({ sim, world, settings: S, focus, skin: skinRef.current, now: ms / 1000, dt: pausedRef.current ? 0 : dt, mode: shownMode as CamMode, sex: S.avatar, ghost });
       else rd.draw({ sim, world, settings: S, focus, skin: skinRef.current, now: ms / 1000, dt: pausedRef.current ? 0 : dt, ghost });
       // horror audio: heartbeat that quickens with tension, rare whispers
-      if (!pausedRef.current && S.horror > 0 && sim.phase === 'playing' && sim.tensionLevel >= 2) { hb -= dt; if (hb <= 0) { audio.play('heartbeat'); hb = [0, 0, 1.1, 0.8, 0.55][sim.tensionLevel]; } }
+      if (!pausedRef.current && (S.horror > 0 || !!level.horror) && sim.phase === 'playing' && (sim.tensionLevel >= 2 || (level.horror && S.horrorLevels > 0))) { hb -= dt; if (hb <= 0) { audio.play('heartbeat'); hb = [1.5, 1.4, 1.1, 0.8, 0.55][sim.tensionLevel]; } }
       hudT += dt;
       if (hudT > 0.1) {
         hudT = 0;
@@ -211,7 +227,7 @@ export function GameView({ levelId, onExit, onLevel }: { key?: string; levelId: 
       <div className="hudTop">
         <div className="chip"><b>{fmtTime(hud.time)}</b><small>TARGET {level.timeTarget}s</small></div>
         <div className="chip c"><b>{level.name}</b><small>{hud.panic >= 0 ? '' : `LEVEL ${level.index} · ${tName}`}</small></div>
-        <div className="chip r"><b>☠ {hud.deaths}</b>{hud.total ? <small>◆ {hud.got}/{hud.total}</small> : null}</div>
+        <div className="chip r"><b>☠ {hud.deaths} <span className="hearts" aria-label={`${lives} respawns left`}>{'♥'.repeat(lives)}{'♡'.repeat(RESPAWNS_PER_TOKEN - lives)}</span></b><small>⚡ {wal.tokens}/{MAX_TOKENS}{hud.total ? ` · ◆ ${hud.got}/${hud.total}` : ''}</small></div>
         <button className="pauseBtn camBtn" aria-label="Change camera" onClick={() => input.onCamera?.()}>📷</button>
         <button className="pauseBtn" aria-label="Pause" onClick={() => { audio.play('ui-click'); setPause(true); }}>❚❚</button>
       </div>
@@ -225,9 +241,10 @@ export function GameView({ levelId, onExit, onLevel }: { key?: string; levelId: 
       {S.subtitles && <div className="subs" aria-live="polite">{subs.map((s: any) => <span key={s.id}>{s.t}</span>)}</div>}
       {hud.fakeWin && <div className="fakeWin"><b>LEVEL COMPLETE!</b><small>★ ★ ★</small></div>}
       {dying && <div className="dying"><b>YOU DIED</b><small>{dying}</small></div>}
-      {intro && hud.phase === 'ready' && !paused && (
+      {intro && hud.phase === 'ready' && !paused && !blocked && (
         <div className="intro" onClick={() => setIntro(false)}>
           <small>{world.name.toUpperCase()} · LEVEL {level.index}</small><h3>{level.name}</h3><p>{level.intro}</p><p className="obj">▸ {level.objective}</p>
+          {level.horror && S.horrorLevels > 0 && <p className="warnH">⚠ HORROR LEVEL — forced darkness, sudden sounds and blackouts. Cosmetic only: the traps stay fair. Soften it in Settings → Horror levels.</p>}
           {level.tutorial && <p className="keys">{touch ? 'Left stick: move · JUMP button: jump · ❚❚: pause' : 'WASD / Arrows: move · Space: jump · Enter/E: interact · C: camera view · Mouse drag / Q·X: look · Esc: pause · R: restart'}</p>}
           <p className="go">Move to begin — the timer starts when you do.</p>
         </div>)}
@@ -236,9 +253,27 @@ export function GameView({ levelId, onExit, onLevel }: { key?: string; levelId: 
         <div className="overlay" role="dialog" aria-label="Paused"><div className="panel stack">
           <h2>PAUSED</h2>
           <Btn kind="primary" onClick={() => setPause(false)}>RESUME</Btn>
-          <Btn onClick={() => { setPause(false); setRunKey((k: number) => k + 1); }}>RESTART LEVEL</Btn>
+          <Btn disabled={wal.tokens < 1} onClick={() => { setPause(false); setRunKey((k: number) => k + 1); }} sub={wal.tokens < 1 ? `next token in ${fmtMs(wal.msToNext)}` : 'costs 1 ⚡ token'}>RESTART LEVEL</Btn>
           <Btn onClick={() => setShowSettings(true)}>SETTINGS</Btn>
           <Btn kind="ghost" onClick={onExit}>QUIT TO LEVELS</Btn>
+        </div></div>)}
+      {blocked && (
+        <div className="overlay" role="dialog" aria-label="Out of tokens"><div className="panel stack center">
+          <h2>OUT OF TOKENS</h2>
+          <p>Every level run costs 1 ⚡ token. You get one back every 2 minutes (up to {MAX_TOKENS}).</p>
+          <div className="bigTok">⚡ {wal.tokens}/{MAX_TOKENS}</div>
+          <p className="muted">Next token in <b>{fmtMs(wal.msToNext)}</b> · full in {fmtMs(wal.msToFull)}</p>
+          <Btn kind="primary" disabled={wal.tokens < 1} onClick={() => setRunKey((k: number) => k + 1)}>START LEVEL</Btn>
+          <Btn kind="ghost" onClick={onExit}>BACK TO LEVELS</Btn>
+        </div></div>)}
+      {outLives && (
+        <div className="overlay" role="dialog" aria-label="Out of respawns"><div className="panel stack center">
+          <h2>OUT OF RESPAWNS</h2>
+          <p>You used all {RESPAWNS_PER_TOKEN} respawns on this token. Burn 1 ⚡ token for {RESPAWNS_PER_TOKEN} more and keep going — or give up.</p>
+          <div className="bigTok">⚡ {wal.tokens}/{MAX_TOKENS}</div>
+          {wal.tokens < 1 && <p className="muted">Next token in <b>{fmtMs(wal.msToNext)}</b></p>}
+          <Btn kind="primary" disabled={wal.tokens < 1} onClick={() => burnRef.current()} sub={`+${RESPAWNS_PER_TOKEN} respawns`}>BURN 1 TOKEN</Btn>
+          <Btn kind="ghost" onClick={onExit}>GIVE UP</Btn>
         </div></div>)}
       {paused && showSettings && <div className="overlay solid"><SettingsView inGame back={() => setShowSettings(false)} /></div>}
       {done && (
@@ -250,8 +285,8 @@ export function GameView({ levelId, onExit, onLevel }: { key?: string; levelId: 
           {done.promoted && <p className="good">RANK UP → {done.promoted}</p>}
           {done.ach.map((id: string) => <p key={id} className="good">🏆 {ACHIEVEMENTS.find((a) => a.id === id)?.name}</p>)}
           {worldDone && <p>{world.name} complete. Reward: {world.reward}. More worlds are coming.</p>}
-          {nxt && <Btn kind="primary" onClick={() => onLevel(nxt)}>NEXT LEVEL</Btn>}
-          <Btn kind={nxt ? '' : 'primary'} onClick={() => setRunKey((k: number) => k + 1)}>REPLAY</Btn>
+          {nxt && <Btn kind="primary" disabled={wal.tokens < 1} onClick={() => onLevel(nxt)} sub={wal.tokens < 1 ? `next token in ${fmtMs(wal.msToNext)}` : 'costs 1 ⚡ token'}>NEXT LEVEL</Btn>}
+          <Btn kind={nxt ? '' : 'primary'} disabled={wal.tokens < 1} onClick={() => setRunKey((k: number) => k + 1)} sub="costs 1 ⚡ token">REPLAY</Btn>
           <Btn kind="ghost" onClick={onExit}>LEVEL SELECT</Btn>
         </div></div>)}
     </div>
