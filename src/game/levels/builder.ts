@@ -10,6 +10,9 @@ export function grid(w: number, h: number) {
       g[y][x] = ch;
       return api;
     },
+    get(x: number, y: number) {
+      return g[y]?.[x] ?? '.';
+    },
     rows() {
       return g.map((r) => r.join(''));
     },

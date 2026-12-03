@@ -247,5 +247,16 @@ console.log('Horror levels');
   ok(new Set(hz.map((l) => l.world)).size === hz.length, 'at most one horror level per world');
 }
 
+console.log('Wall-climb exploit');
+{
+  const lv = ALL_LEVELS.find((l) => l.id === 'w1-l1')!; const sim = createSim(lv);
+  const crate = { x: 9.5, y: 8.5 }; // crate right next to the wall column at x=10
+  sim.player.x = crate.x; sim.player.y = crate.y; sim.player.z = 1.0; sim.player.grounded = true; sim.phase = 'playing';
+  let maxX = 0, onWall = false;
+  for (let i = 0; i < 360; i++) { step(sim, { mx: 1, my: 0, jump: i % 20 < 2, interact: false }, 1 / 60); maxX = Math.max(maxX, sim.player.x); const c = sim.cells[Math.floor(sim.player.y)]?.[Math.floor(sim.player.x)]; if (c && c.kind === 'wall') onWall = true; if (sim.phase !== 'playing') break; }
+  ok(!onWall, 'a player hopping from a crate can never enter a wall cell (no standing on walls)');
+  ok(topOf(sim.cells[8][10]) === Infinity, 'wall cells are solid at any height');
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

@@ -53,3 +53,7 @@ Deploy: upload `dist/` to any static HTTPS host (Vercel: framework "Other", outp
 - **10 HORROR levels** (w2-l2 and level 6 of worlds 3-11). Same fair, bot-validated layouts, but forced darkness, sudden blackouts with a pale shape, early jump scares, heartbeat and whispers. Cosmetic only. Settings > Controls > Horror levels: OFF / MILD / FULL. Reduced-flash mode still removes flashing.
 - Fixes: Settings theme picker layout (squashed tab bar), world ENTER now opens that world, Levels screen shows a tab per world.
 - Tests: `npm test` (749), `npm run test:e2e` (original suite + `tests/e2e_tokens.mjs`).
+
+## What's new (layout variety + wall exploit fix)
+- Walls and machines are solid at any height, so a crate can no longer be used to hop onto a wall and skip a level (regression test in `npm test`).
+- The 90 generated levels were regenerated with five different layouts (hall, serpentine lanes, fork with a dead end, island arena, chain of puzzle chambers) plus varied lockdown finales; all re-validated by the geometry bot and the look-ahead trap bot.

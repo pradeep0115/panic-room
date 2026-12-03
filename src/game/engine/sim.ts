@@ -189,7 +189,7 @@ export function topOf(c: Cell | null): number {
   if (!c) return Infinity; // outside the map: solid barrier
   if (c.kind === 'void') return -Infinity;
   if (c.st === 'fall' || c.st === 'gone') return -Infinity;
-  if (c.closed) return WALL_H;
+  if (c.closed || c.kind === 'wall') return Infinity; // walls and machines are solid at ANY height: no climbing a crate onto a wall to skip the level
   return c.top;
 }
 
