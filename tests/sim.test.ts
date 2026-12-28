@@ -2,9 +2,11 @@
 import { ALL_LEVELS } from '../src/game/levels';
 import { LEVELS_W1 as LEGACY } from './fixtures/legacyWorld1';
 import type { LevelDef } from '../src/game/levels/types';
-import { createSim, step, topOf, type Input, type Sim } from '../src/game/engine/sim';
+import { bestStartYaw, createSim, step, topOf, type Input, type Sim } from '../src/game/engine/sim';
 import { scoreRun } from '../src/game/scoring/scoring';
 import { normalize, freshSave } from '../src/systems/save/save';
+import { evaluate } from '../src/systems/achievements/achievements';
+import { rankInfo } from '../src/systems/rankings/rankings';
 import { bfs, botPlay, key, type Node } from './botlib';
 import { settle, view, REGEN_MS } from '../src/systems/wallet/wallet';
 
@@ -256,6 +258,54 @@ console.log('Wall-climb exploit');
   for (let i = 0; i < 360; i++) { step(sim, { mx: 1, my: 0, jump: i % 20 < 2, interact: false }, 1 / 60); maxX = Math.max(maxX, sim.player.x); const c = sim.cells[Math.floor(sim.player.y)]?.[Math.floor(sim.player.x)]; if (c && c.kind === 'wall') onWall = true; if (sim.phase !== 'playing') break; }
   ok(!onWall, 'a player hopping from a crate can never enter a wall cell (no standing on walls)');
   ok(topOf(sim.cells[8][10]) === Infinity, 'wall cells are solid at any height');
+}
+
+console.log('Regressions & new systems');
+{
+  // Negative dt (e.g. rAF timestamp earlier than mount performance.now()) must NEVER drop player through floor
+  const sim = createSim(ALL_LEVELS[0]);
+  step(sim, IDLE, -0.25);
+  step(sim, IDLE, -0.05);
+  run(sim, {}, 0.5);
+  ok(sim.player.z === 0 && sim.player.grounded && sim.deaths === 0, 'negative dt never clips player through the floor', `z=${sim.player.z} grounded=${sim.player.grounded} deaths=${sim.deaths}`);
+
+  // Specific reverse-control zone duration honored when multiple reverse zones exist
+  const base = L('w1-l3');
+  const multiRev: LevelDef = {
+    ...base,
+    traps: [
+      { id: 'r1', kind: 'reverse', x: 2, y: 3, w: 2, h: 2, duration: 1.0 },
+      { id: 'r2', kind: 'reverse', x: 15, y: 5, w: 3, h: 2, duration: 4.5 },
+    ],
+  };
+  const sr = createSim(multiRev);
+  sr.phase = 'playing'; sr.player.x = 16; sr.player.y = 5.5;
+  run(sr, { mx: 0.1 }, 0.65); // trigger warn (0.5s) -> active
+  ok(sr.rev.t > 3.5, 'reverse trap uses the specific entered zone duration', `rev.t=${sr.rev.t.toFixed(2)}`);
+
+  // bestStartYaw points into open corridor on w1-l1 and never faces a wall immediately adjacent on any level
+  const s1 = createSim(ALL_LEVELS[0]);
+  ok(bestStartYaw(s1) === 0, 'w1-l1 bestStartYaw faces down the reception hall (+X)');
+  const badStart = ALL_LEVELS.filter((lv) => {
+    const sm = createSim(lv);
+    const yw = bestStartYaw(sm);
+    const dx = Math.round(Math.cos(yw)), dy = Math.round(Math.sin(yw));
+    const ahead = sm.cells[Math.floor(sm.start.y) + dy]?.[Math.floor(sm.start.x) + dx];
+    return !ahead || ahead.kind === 'wall' || ahead.kind === 'void';
+  });
+  ok(badStart.length === 0, 'bestStartYaw never faces an immediate wall or void on any of the 100 levels', badStart.map((x) => x.id).join(','));
+
+  // Minimap setting persists & defaults to true
+  ok(freshSave().settings.minimap === true && normalize({ settings: { minimap: false } }).settings.minimap === false, 'minimap setting defaults on and persists off');
+
+  // New achievements & endgame ranks
+  const sv = freshSave();
+  sv.stats.totalClears = 1;
+  const horrorLvl = ALL_LEVELS.find((l) => l.horror)!;
+  const res = scoreRun(horrorLvl, horrorLvl.timeTarget * 0.5, 0, 2, 2);
+  const earned = evaluate(sv, res, { horrorFull: true, beatBest: true });
+  ok(earned.includes('shard-hunter') && earned.includes('ghost-racer') && earned.includes('horror-survivor'), 'new achievements evaluate cleanly', earned.join(','));
+  ok(rankInfo(2600).name === 'Legend' && rankInfo(5100).name === 'Apex', 'endgame ranks scale up to 100-level campaign');
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

@@ -22,10 +22,15 @@ function wallBlocks(sim: Sim, x: number, y: number, h: number) {
 }
 
 /** Writes eye/target/fov for the chosen mode. Everything is in GL space (x, y-up, z = sim y). */
-export function updateCamera(cs: CamState, mode: CamMode, sim: Sim, dt: number, snap: boolean, aspect: number, shake: number) {
+export function updateCamera(
+  cs: CamState, mode: CamMode, sim: Sim, dt: number, snap: boolean, aspect: number, shake: number,
+  focus?: { x: number; y: number } | null, reducedBob = false,
+) {
   const p = sim.player;
   const lerp = (a: number, b: number, k: number) => a + (b - a) * (snap ? 1 : 1 - Math.exp(-k * dt));
-  const px = p.x, pz = p.y, py = p.z;
+  const px = focus ? p.x * 0.45 + focus.x * 0.55 : p.x;
+  const pz = focus ? p.y * 0.45 + focus.y * 0.55 : p.y;
+  const py = p.z;
   let ex = cs.ex, ey = cs.ey, ez = cs.ez, tx = cs.tx, ty = cs.ty, tz = cs.tz, fov = cs.fov;
   if (mode === 'iso' || mode === 'classic') {
     const yaw = ISO_YAW; const pitch = 0.92; const d = aspect < 1 ? 17 : 13;
@@ -34,7 +39,7 @@ export function updateCamera(cs: CamState, mode: CamMode, sim: Sim, dt: number, 
     fov = lerp(fov, 0.55, 5);
   } else if (mode === 'third') {
     const d = cs.dist; const pitch = cs.pitch;
-    tx = lerp(tx, px, 14); ty = lerp(ty, py + 0.62, 10); tz = lerp(tz, pz, 14);
+    tx = lerp(tx, px, focus ? 6 : 14); ty = lerp(ty, py + 0.62, 10); tz = lerp(tz, pz, focus ? 6 : 14);
     let ddx = -Math.cos(cs.yaw) * Math.cos(pitch), ddz = -Math.sin(cs.yaw) * Math.cos(pitch), ddy = Math.sin(pitch);
     // pull the camera in if a wall is in the way
     let use = d;
@@ -44,9 +49,9 @@ export function updateCamera(cs: CamState, mode: CamMode, sim: Sim, dt: number, 
     ex = tx + ddx * use + rx * 0.22; ez = tz + ddz * use + rz * 0.22; ey = ty + ddy * use;
     fov = lerp(fov, 0.95, 6);
   } else if (mode === 'first') {
-    tx = px; tz = pz; ty = py + 0.84;
-    const bob = p.grounded ? Math.sin(p.anim * 13) * 0.012 * Math.min(1, Math.hypot(p.vx, p.vy) / 4) : 0;
-    ex = px + Math.cos(cs.yaw) * 0.05; ez = pz + Math.sin(cs.yaw) * 0.05; ey = py + 0.84 + bob;
+    tx = p.x; tz = p.y; ty = py + 0.84;
+    const bob = p.grounded && !reducedBob ? Math.sin(p.anim * 13) * 0.012 * Math.min(1, Math.hypot(p.vx, p.vy) / 4) : 0;
+    ex = p.x + Math.cos(cs.yaw) * 0.05; ez = p.y + Math.sin(cs.yaw) * 0.05; ey = py + 0.84 + bob;
     const cp = Math.cos(cs.pitch);
     tx = ex + Math.cos(cs.yaw) * cp; tz = ez + Math.sin(cs.yaw) * cp; ty = ey + Math.sin(cs.pitch) * 1.0;
     fov = lerp(fov, 1.3, 8);

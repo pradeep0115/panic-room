@@ -92,7 +92,7 @@ export interface Sim {
   blades: BladeRT[];
   plates: PlateRT[];
   fakes: FakeRT[];
-  rev: { warn: number; t: number; inside: boolean };
+  rev: { warn: number; t: number; inside: boolean; dur: number };
   panic: { active: boolean; t: number; remaining: number; waves: { x: number; y: number; at: number }[]; timedOut: boolean };
   exitLocked: boolean;
   fakeWin: number;
@@ -145,7 +145,7 @@ export function createSim(level: LevelDef): Sim {
     player: { x: start.x, y: start.y, z: 0, vx: 0, vy: 0, vz: 0, grounded: true, coyote: 0, jumpBuf: 0, jumpHeld: false, face: 0, anim: 0, landT: 0, stepDist: 0, react: 'none', reactT: 0, airT: 0, wallX: false, wallY: false },
     phase: 'ready', phaseT: 0, clock: 0, trapTime: 0, time: 0, deaths: 0, lastCause: '', survivalBest: 0,
     lasers: [], blades: [], plates: [], fakes,
-    rev: { warn: 0, t: 0, inside: false },
+    rev: { warn: 0, t: 0, inside: false, dur: 3 },
     panic: { active: false, t: 0, remaining: 0, waves: [], timedOut: false },
     exitLocked: !!level.locksExit,
     fakeWin: 0, tension: 0, tensionLevel: 0,
@@ -168,7 +168,7 @@ export function resetAttempt(s: Sim, first = false) {
   for (const p of s.plates) { p.state = 'idle'; p.t = 0; p.dropZ = 0; }
   for (const f of s.fakes) { f.state = 0; f.t = 0; }
   for (const k of s.shards) k.got = false;
-  s.rev = { warn: 0, t: 0, inside: false };
+  s.rev = { warn: 0, t: 0, inside: false, dur: 3 };
   s.panic = { active: false, t: 0, remaining: 0, waves: [], timedOut: false };
   s.exitLocked = !!s.level.locksExit;
   s.fakeWin = 0; s.tension = 0; s.tensionLevel = 0;
@@ -261,7 +261,8 @@ function segDist(px: number, py: number, ax: number, ay: number, bx: number, by:
 
 // ------------------------------------------------------------------ main step
 export function step(s: Sim, inp: Input, rawDt: number) {
-  const dt = Math.min(rawDt, 1 / 30);
+  const dt = Math.max(0, Math.min(rawDt, 1 / 30));
+  if (dt <= 0) return;
   s.clock += dt;
   updateParticles(s, dt);
   s.shake = Math.max(0, s.shake - dt * 2.5);
@@ -286,7 +287,7 @@ export function step(s: Sim, inp: Input, rawDt: number) {
   const moving = Math.abs(inp.mx) + Math.abs(inp.my) > 0.15;
   if (s.phase === 'ready' && (moving || inp.jump)) s.phase = 'playing';
   const active = s.phase === 'playing';
-  if (active) { s.time += dt; s.trapTime += dt; }
+  if (active) { s.time += dt; s.trapTime += dt; if (moving || inp.jump) s.moved = true; }
 
   movePlayer(s, inp, dt);
   if (!active) { updateTension(s, dt); return; }
@@ -458,6 +459,7 @@ function updateTraps(s: Sim, dt: number) {
     insideAny = insideAny || inside;
     if (inside && !s.rev.inside && s.rev.t <= 0 && s.rev.warn <= 0) {
       s.rev.warn = 0.5;
+      s.rev.dur = d.duration;
       banner(s, 'CONTROL FAULT…', 'warn', 900);
       sfx(s, 'glitch', '[static]', [10, 40, 10]);
     }
@@ -466,8 +468,7 @@ function updateTraps(s: Sim, dt: number) {
   if (s.rev.warn > 0) {
     s.rev.warn -= dt;
     if (s.rev.warn <= 0) {
-      const d = s.level.traps.find((t) => t.kind === 'reverse') as Extract<TrapDef, { kind: 'reverse' }> | undefined;
-      s.rev.t = d?.duration ?? 3;
+      s.rev.t = s.rev.dur || 3;
       banner(s, 'CONTROLS FLIPPED', 'prank', (s.rev.t * 1000) | 0, 'They restore on their own.');
       sfx(s, 'prank', '[controls reversed]', [30, 30, 30]);
     }
@@ -627,3 +628,27 @@ function updateTension(s: Sim, dt: number) {
 }
 
 export const TENSION_NAMES = ['CALM', 'SUSPICIOUS', 'WARNING', 'PANIC', 'ESCAPE'] as const;
+
+/** Picks the clearest cardinal facing angle from start (preferring open corridor + exit direction). */
+export function bestStartYaw(s: Sim): number {
+  const sx = Math.floor(s.start.x), sy = Math.floor(s.start.y);
+  const ex = s.exits[0];
+  const dirs: [number, number, number][] = [[1, 0, 0], [0, 1, Math.PI / 2], [0, -1, -Math.PI / 2], [-1, 0, Math.PI]];
+  let bestAng = 0, bestScore = -1e9;
+  for (const [dx, dy, ang] of dirs) {
+    let open = 0;
+    for (let step = 1; step <= 8; step++) {
+      const c = s.cells[sy + dy * step]?.[sx + dx * step];
+      if (!c || c.kind === 'wall' || c.ch === 'M' || c.kind === 'void') break;
+      open++;
+    }
+    let score = open * 2;
+    if (ex) {
+      const vx = ex.x - s.start.x, vy = ex.y - s.start.y;
+      const l = Math.hypot(vx, vy) || 1;
+      score += ((vx * dx + vy * dy) / l) * 3;
+    }
+    if (score > bestScore) { bestScore = score; bestAng = ang; }
+  }
+  return bestAng;
+}

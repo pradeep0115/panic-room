@@ -8,6 +8,8 @@ export const RANKS = [
   { name: 'Phantom', min: 450 },
   { name: 'Nightmare', min: 700 },
   { name: 'Unbreakable', min: 1000 },
+  { name: 'Legend', min: 2500 },
+  { name: 'Apex', min: 5000 },
 ] as const;
 
 /**
@@ -35,6 +37,11 @@ export function rankInfo(rp: number) {
 
 export const totalCleared = (save: SaveData) => ALL_LEVELS.filter((l) => save.levels[l.id]?.cleared).length;
 export const totalScore = (save: SaveData) => ALL_LEVELS.reduce((a, l) => a + (save.levels[l.id]?.bestScore ?? 0), 0);
+
+export function isWorldUnlocked(save: SaveData, worldId: string): boolean {
+  const first = ALL_LEVELS.find((l) => l.world === worldId);
+  return first ? isUnlocked(save, first.id) : false;
+}
 
 export function isUnlocked(save: SaveData, levelId: string): boolean {
   const i = ALL_LEVELS.findIndex((l) => l.id === levelId);

@@ -654,15 +654,16 @@ export class IsoRenderer {
         ctx.fillRect(x, y, 1.6, 1.6);
       }
     }
-    // darkness around the player (dim lantern); tightens when danger rises
+    // darkness around the player (dim lantern); tightens when danger rises or on HORROR levels
     const lvl = sim.tensionLevel;
-    const flickerOn = lvl >= 1 && !S.reducedFlash;
-    const fl = flickerOn ? 1 + (noise(Math.floor(now * 14)) - 0.5) * 0.18 * lvl * 0.5 : 1;
-    const r = Math.min(W, H) * (0.62 - lvl * 0.035) * fl;
-    const dark = [0.5, 0.58, 0.66, 0.6, 0.55][lvl];
+    const horrorLvl = sim.level.horror && S.horrorLevels > 0 ? S.horrorLevels : 0;
+    const flickerOn = (lvl >= 1 || horrorLvl > 0) && !S.reducedFlash;
+    const fl = flickerOn ? 1 + (noise(Math.floor(now * 14)) - 0.5) * 0.18 * Math.max(lvl, horrorLvl) * 0.5 : 1;
+    const r = Math.min(W, H) * (0.62 - lvl * 0.035 - horrorLvl * 0.12) * fl;
+    const dark = Math.min(0.94, [0.5, 0.58, 0.66, 0.6, 0.55][lvl] + horrorLvl * 0.16);
     const vg = ctx.createRadialGradient(px, py, r * 0.35, px, py, Math.max(W, H) * 0.85);
     vg.addColorStop(0, 'rgba(2,4,8,0)');
-    vg.addColorStop(Math.min(0.95, r / (Math.max(W, H) * 0.85)), 'rgba(2,4,8,' + dark * 0.35 + ')');
+    vg.addColorStop(Math.min(0.95, r / (Math.max(W, H) * 0.85)), 'rgba(2,4,8,' + dark * 0.45 + ')');
     vg.addColorStop(1, 'rgba(2,4,8,' + dark + ')');
     ctx.fillStyle = vg; ctx.fillRect(0, 0, W, H);
 

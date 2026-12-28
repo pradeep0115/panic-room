@@ -22,6 +22,7 @@ class InputState {
   pitch = 0.3;
   camSens = 1;
   onCamera: (() => void) | null = null;
+  onMap: (() => void) | null = null;
   lookBy(dx: number, dy: number) {
     this.yaw += dx * 0.006 * this.camSens;
     const lim = this.camMode === 'first' ? 1.25 : 1.1;
@@ -60,12 +61,13 @@ class InputState {
     if (k === 'escape' || k === 'p') this.onPause?.();
     if (k === 'r') this.onRestart?.();
     if (k === 'c') this.onCamera?.();
+    if (k === 'm') this.onMap?.();
     if (k === 'enter' || k === 'e') this.interactQueued = true;
   };
   private ku = (e: KeyboardEvent) => { this.keys.delete(e.key.toLowerCase()); };
 
   /** Read the current input as a world-space Input. */
-  read(): Input {
+  read(dt = 1 / 60): Input {
     const k = this.keys;
     let sx = 0, sy = 0;
     let kb = false;
@@ -83,8 +85,9 @@ class InputState {
         sy = (this.joy.y / m) * sc;
       }
     }
-    if (this.keys.has('q')) this.yaw -= 0.05 * this.camSens;
-    if (this.keys.has('x')) this.yaw += 0.05 * this.camSens;
+    const turn = 3.0 * Math.max(0, Math.min(dt, 0.05)) * this.camSens;
+    if (this.keys.has('q')) this.yaw -= turn;
+    if (this.keys.has('x')) this.yaw += turn;
     // screen -> iso world
     let wx = sx + sy, wy = -sx + sy;
     if (this.camMode === 'third' || this.camMode === 'first' || this.camMode === 'visitor') {
@@ -92,7 +95,7 @@ class InputState {
       wx = c * f - s2 * sx; wy = s2 * f + c * sx;
       const m2 = Math.hypot(wx, wy), sm = Math.min(1, Math.hypot(sx, sy));
       if (m2 > 0) { wx = (wx / m2) * sm; wy = (wy / m2) * sm; }
-      return { mx: wx, my: wy, jump: k.has(' ') || this.touchJump || this.consumeJump(), interact: this.consumeInteract() };
+      return { mx: wx, my: wy, jump: k.has(' ') || k.has('spacebar') || this.touchJump || this.consumeJump(), interact: this.consumeInteract() };
     }
     if (kb && this.moveMode === 'grid') { wx = sx; wy = sy; }
     const mag = Math.hypot(wx, wy);

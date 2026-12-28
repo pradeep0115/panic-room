@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { audio } from '../../game/audio/audio';
 import { ALL_LEVELS } from '../../game/levels';
 import { createSim } from '../../game/engine/sim';
-import { getSave, updateSave, sanitizeNickname } from '../../systems/save/save';
+import { getSave, updateSave, useSave, sanitizeNickname } from '../../systems/save/save';
 import { SKINS } from '../../systems/achievements/achievements';
 import { Btn, Runner } from '../components/ui';
 
@@ -67,7 +67,7 @@ export function Welcome({ onStart, onSettings, onPrivacy, onTerms }: { onStart: 
 export const AVATARS = ['#4fe0d0', '#ff9f1c', '#ff5fa2', '#9b8cff', '#7bd96b', '#e6ecf5'];
 
 export function ProfileForm({ onSave, cta }: { onSave: () => void; cta: string }) {
-  const s = getSave();
+  const s = useSave();
   const [nick, setNick] = useState(s.nickname);
   const [avatar, setAvatar] = useState(s.avatar);
   const clean = sanitizeNickname(nick);
@@ -78,17 +78,17 @@ export function ProfileForm({ onSave, cta }: { onSave: () => void; cta: string }
         <input value={nick} maxLength={14} aria-label="nickname" onChange={(e: any) => setNick(e.target.value)} />
         <small>{clean.length < 2 ? 'At least 2 letters/numbers.' : 'Letters, numbers, space, - and _ only. Stored on this device.'}</small>
       </label>
-      <div className="field"><span>AVATAR</span>
+      <div className="field"><span>BADGE COLOUR</span>
         <div className="avatars">{AVATARS.map((c, i) => (
-          <button key={c} aria-label={`avatar ${i + 1}`} aria-pressed={i === avatar} className={`av ${i === avatar ? 'on' : ''}`} style={{ background: c }} onClick={() => setAvatar(i)}>{clean.slice(0, 1).toUpperCase() || '?'}</button>
+          <button key={c} type="button" aria-label={`avatar ${i + 1}`} aria-pressed={i === avatar} className={`av ${i === avatar ? 'on' : ''}`} style={{ background: c }} onClick={() => setAvatar(i)}>{clean.slice(0, 1).toUpperCase() || '?'}</button>
         ))}</div>
       </div>
-      <div className="field"><span>AVATAR</span>
-        <div className="sexrow">{(['male', 'female'] as const).map((a) => (<button key={a} aria-pressed={getSave().settings.avatar === a} className={`btn ${getSave().settings.avatar === a ? 'primary' : ''}`} onClick={() => updateSave((d) => { d.settings.avatar = a; })}>{a === 'male' ? '♂ MALE' : '♀ FEMALE'}</button>))}</div>
+      <div className="field"><span>3D AVATAR</span>
+        <div className="sexrow">{(['male', 'female'] as const).map((a) => (<button key={a} type="button" aria-pressed={s.settings.avatar === a} className={`btn ${s.settings.avatar === a ? 'primary' : ''}`} onClick={() => updateSave((d) => { d.settings.avatar = a; })}>{a === 'male' ? '♂ MALE' : '♀ FEMALE'}</button>))}</div>
       </div>
       <div className="field"><span>OUTFIT</span>
         <div className="skins small">{SKINS.filter((k) => unlocked(k.unlock)).map((k) => (
-          <button key={k.id} aria-pressed={getSave().character === k.id} className={`skin ${getSave().character === k.id ? 'on' : ''}`} onClick={() => updateSave((d) => { d.character = k.id; })}>
+          <button key={k.id} type="button" aria-pressed={s.character === k.id} className={`skin ${s.character === k.id ? 'on' : ''}`} onClick={() => updateSave((d) => { d.character = k.id; })}>
             <Runner body={k.body} accent={k.accent} size={44} /><small>{k.name}</small>
           </button>))}
         </div>

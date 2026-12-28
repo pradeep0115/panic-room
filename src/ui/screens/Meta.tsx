@@ -1,5 +1,5 @@
-import { Component } from 'react';
-import { ALL_LEVELS } from '../../game/levels';
+import { Component, useState } from 'react';
+import { ALL_LEVELS, WORLDS } from '../../game/levels';
 import { RANKS, rankInfo, rankPoints, totalCleared, totalScore } from '../../systems/rankings/rankings';
 import { ACHIEVEMENTS, SKINS } from '../../systems/achievements/achievements';
 import { resetSave, updateSave, useSave } from '../../systems/save/save';
@@ -9,6 +9,11 @@ import { ProfileForm } from './Boot';
 
 export function Ranks({ back }: { back: () => void }) {
   const save = useSave(); const rp = rankPoints(save); const r = rankInfo(rp);
+  const [wf, setWf] = useState('facility');
+  const rows = wf === 'cleared'
+    ? ALL_LEVELS.filter((l) => save.levels[l.id]?.cleared)
+    : ALL_LEVELS.filter((l) => l.world === wf);
+  const totalStars = ALL_LEVELS.reduce((a, l) => a + (save.levels[l.id]?.bestStars ?? 0), 0);
   return (
     <Screen title="RANKS" onBack={back} wide>
       <p className="notice">LOCAL RECORDS ONLY — stored on this device. These are not verified global rankings. Online leaderboards are a planned future feature.</p>
@@ -21,10 +26,18 @@ export function Ranks({ back }: { back: () => void }) {
         </div>
         <div className="panel">
           <h3>Personal bests</h3>
-          <table className="tbl"><thead><tr><th>Level</th><th>Best</th><th>Score</th><th>Deaths</th><th>★</th></tr></thead>
-            <tbody>{ALL_LEVELS.map((l) => { const x = save.levels[l.id]; return <tr key={l.id}><td>{l.index}. {l.name}</td><td>{fmtTime(x?.bestTime)}</td><td>{x?.bestScore || '—'}</td><td>{x?.cleared ? x.fewestDeaths : '—'}</td><td>{x?.cleared ? <Stars n={x.bestStars} /> : '—'}</td></tr>; })}</tbody>
-          </table>
-          <p>World score: <b>{totalScore(save)}</b> · Cleared: <b>{totalCleared(save)}/{ALL_LEVELS.length}</b> · Deaths: <b>{save.stats.totalDeaths}</b> · Longest run: <b>{fmtTime(save.stats.longestSurvival || null)}</b></p>
+          <div className="rankTabs" role="tablist" aria-label="Filter personal bests by world">
+            <button type="button" role="tab" aria-selected={wf === 'cleared'} className={wf === 'cleared' ? 'on' : ''} onClick={() => setWf('cleared')}>Cleared ({totalCleared(save)})</button>
+            {WORLDS.map((w) => (
+              <button key={w.id} type="button" role="tab" aria-selected={wf === w.id} className={wf === w.id ? 'on' : ''} onClick={() => setWf(w.id)}>{w.name.replace(/^The /, '')}</button>
+            ))}
+          </div>
+          {rows.length === 0 ? <p className="muted" style={{ padding: '12px 0' }}>No cleared levels yet — beat your first room to record a personal best.</p> : (
+            <table className="tbl"><thead><tr><th>Level</th><th>Best</th><th>Score</th><th>Deaths</th><th>★</th></tr></thead>
+              <tbody>{rows.map((l) => { const x = save.levels[l.id]; return <tr key={l.id}><td>{l.index}. {l.name}</td><td>{fmtTime(x?.bestTime)}</td><td>{x?.bestScore || '—'}</td><td>{x?.cleared ? x.fewestDeaths : '—'}</td><td>{x?.cleared ? <Stars n={x.bestStars} /> : '—'}</td></tr>; })}</tbody>
+            </table>
+          )}
+          <p style={{ marginTop: 10 }}>Total score: <b>{totalScore(save)}</b> · Stars: <b>★ {totalStars}/{ALL_LEVELS.length * 3}</b> · Cleared: <b>{totalCleared(save)}/{ALL_LEVELS.length}</b> · Deaths: <b>{save.stats.totalDeaths}</b> · Longest run: <b>{fmtTime(save.stats.longestSurvival || null)}</b></p>
         </div>
       </div>
     </Screen>
@@ -70,17 +83,18 @@ export function About({ back }: { back: () => void }) {
     <Screen title="ABOUT" onBack={back}>
       <div className="panel prose">
         <h3>PANIC ROOM</h3>
-        <p>An isometric suspense / prank / trap-survival game. Learn the traps, read the clues, reach the exit. Nothing is what it seems — but it is always fair.</p>
-        <h4>Current build (MVP)</h4>
+        <p>A 3D &amp; isometric suspense, prank, and trap-survival game. Learn the traps, read the clues, race your ghost, and reach the exit. Nothing is what it seems — but it is always fair.</p>
+        <h4>What's inside</h4>
         <ul>
-          <li>World 1: The Unknown Facility — 5 levels, 7 trap/prank types.</li>
-          <li>Rendering is a custom Canvas 2D isometric renderer with fully procedural art. It is <b>not</b> Three.js yet — the registry was unreachable when this build was made. The simulation is renderer-independent, so a Three.js renderer can replace it.</li>
-          <li>All audio is synthesised at runtime; no third-party audio, fonts or images are used.</li>
-          <li>Everything works offline. No analytics, ads or accounts.</li>
+          <li><b>100 validated levels across 11 worlds</b>, including 10 atmospheric HORROR levels and multi-room lockdown finales.</li>
+          <li><b>Custom WebGL2 3D renderer + Classic 2.5D mode</b> with dynamic shadows, flashlight, articulated avatars, tactical fog-of-war minimap, 15 selectable colour themes, and 5 camera views (press <code>C</code>).</li>
+          <li><b>Best-run ghost replay</b> so you can race your fastest clear on any room.</li>
+          <li><b>Procedural WebAudio soundscapes</b> tuned per world and driven by live tension — no third-party audio, fonts, or external assets.</li>
+          <li><b>100% offline-first</b> — works without an internet connection, with no analytics, ads, or accounts.</li>
         </ul>
         <h4>Credits</h4>
-        <p>Design, code, art and audio: original work generated for this project. See docs/ASSET_CREDITS.md.</p>
-        <p className="muted">Inspired by the genre of trap-prank platformers but contains no levels, characters or art from any existing game.</p>
+        <p>Design, code, procedural 3D/2D art and synthesised audio: original work built for PANIC ROOM. See docs/ASSET_CREDITS.md.</p>
+        <p className="muted">Inspired by classic trap-prank platformers while containing only original levels, characters and art.</p>
       </div>
     </Screen>
   );

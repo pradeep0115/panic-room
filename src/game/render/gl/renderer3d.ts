@@ -29,33 +29,35 @@ export class Renderer3D {
   private fx: CanvasRenderingContext2D;
   private pMain!: WebGLProgram; private pDepth!: WebGLProgram; private pFx!: WebGLProgram;
   private vaoS: WebGLVertexArrayObject; private vboS: WebGLBuffer; private nS = 0;
+  private vaoC: WebGLVertexArrayObject; private vboC: WebGLBuffer; private nC = 0;
   private vaoD: WebGLVertexArrayObject; private vboD: WebGLBuffer;
   private vaoF: WebGLVertexArrayObject; private vboF: WebGLBuffer;
   private shadowTex: WebGLTexture; private shadowFbo: WebGLFramebuffer; private shadowSize = 0;
   private cssW = 1; private cssH = 1; private pxW = 1; private pxH = 1;
   private dyn = new Batch(20000); private fxb = new Batch(12000); private shb = new Batch(2000);
   private vaoH!: WebGLVertexArrayObject; private vboH!: WebGLBuffer;
-  private mesh: WorldMesh | null = null; private meshSim: Sim | null = null; private sig = ''; private lightsDyn: LightDef[] = [];
+  private mesh: WorldMesh | null = null; private meshSim: Sim | null = null; private sig = '';
   private cam: CamState = newCam(); private snap = true; private lastMode: CamMode | '' = '';
   private uni = new Map<string, WebGLUniformLocation | null>();
   private uniD = new Map<string, WebGLUniformLocation | null>();
   private uniF = new Map<string, WebGLUniformLocation | null>();
-  private flYaw = 0; private flPitch = 0;
+  private flYaw = 0; private flPitch = 0; private visFace = 0;
   private watcher = { on: false, x: 0, y: 0, t: 0, seen: 0, kind: 0, until: 0 };
   private nextWatch = 8; private lastScare = -99; private scareFlash = 0; private rng = 1; private eyes: { x: number; y: number; z: number; ph: number }[] = [];
   onScare: ((kind: 'watch' | 'jump') => void) | null = null;
   /** 0 normal, 1 = horror level (mild), 2 = horror level (full): more frequent watchers, blackouts, early jump scares */
   fear = 0;
   private blackout = 0; private nextBlackout = 0;
-  private emit = { st: new Stack() };
   public lost = false;
   private ghostAnim = 0;
+  private onCtxLost: (e: Event) => void;
 
   constructor(private canvas: HTMLCanvasElement, fxCanvas: HTMLCanvasElement) {
     const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'high-performance', preserveDrawingBuffer: false });
     if (!gl) throw new Error('WebGL2 unavailable');
     this.gl = gl; this.fx = fxCanvas.getContext('2d')!;
-    canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.lost = true; });
+    this.onCtxLost = (e: Event) => { e.preventDefault(); this.lost = true; };
+    canvas.addEventListener('webglcontextlost', this.onCtxLost);
     this.pMain = this.program(MAIN_VS, MAIN_FS); this.pDepth = this.program(DEPTH_VS, DEPTH_FS); this.pFx = this.program(MAIN_VS, FX_FS);
     const mk = () => {
       const vao = gl.createVertexArray()!; const vbo = gl.createBuffer()!;
@@ -64,9 +66,23 @@ export class Renderer3D {
       at(0, 3, 0); at(1, 3, 3); at(2, 3, 6); at(3, 1, 9); at(4, 1, 10);
       return [vao, vbo] as const;
     };
-    [this.vaoS, this.vboS] = mk(); [this.vaoD, this.vboD] = mk(); [this.vaoF, this.vboF] = mk(); [this.vaoH, this.vboH] = mk();
+    [this.vaoS, this.vboS] = mk(); [this.vaoC, this.vboC] = mk(); [this.vaoD, this.vboD] = mk(); [this.vaoF, this.vboF] = mk(); [this.vaoH, this.vboH] = mk();
     this.shadowTex = gl.createTexture()!; this.shadowFbo = gl.createFramebuffer()!;
     gl.bindVertexArray(null);
+  }
+
+  /** Cleanly releases GPU resources (and optionally the WebGL2 context on unmount) to prevent context leaks across level transitions. */
+  dispose(releaseContext = false) {
+    this.canvas.removeEventListener('webglcontextlost', this.onCtxLost);
+    if (this.lost) return;
+    const gl = this.gl;
+    for (const v of [this.vaoS, this.vaoC, this.vaoD, this.vaoF, this.vaoH]) gl.deleteVertexArray(v);
+    for (const b of [this.vboS, this.vboC, this.vboD, this.vboF, this.vboH]) gl.deleteBuffer(b);
+    for (const p of [this.pMain, this.pDepth, this.pFx]) gl.deleteProgram(p);
+    gl.deleteTexture(this.shadowTex);
+    gl.deleteFramebuffer(this.shadowFbo);
+    if (releaseContext) gl.getExtension('WEBGL_lose_context')?.loseContext();
+    this.lost = true;
   }
 
   private program(vs: string, fs: string) {
@@ -111,10 +127,10 @@ export class Renderer3D {
     let sig = '';
     let nonOk = 0, closed = 0;
     for (let y = 0; y < sim.h; y++) for (let x = 0; x < sim.w; x++) { const c = sim.cells[y][x]; if (c.st !== 'ok') nonOk += 1 + ((x * 31 + y * 17) % 97) / 100; if (c.closed) closed += 1 + ((x * 7 + y * 3) % 89) / 100; }
-    sig = nonOk.toFixed(2) + '|' + closed.toFixed(2);
+    sig = nonOk.toFixed(2) + '|' + closed.toFixed(2) + '|' + world.palette.floor + world.palette.wall + world.palette.accent;
     if (this.meshSim === sim && sig === this.sig) return;
     if (this.meshSim !== sim) {
-      this.cam = newCam(); this.snap = true; this.watcher.on = false; this.nextWatch = 7; this.lastScare = -99; this.nextBlackout = 0; this.blackout = 0;
+      this.cam = newCam(); this.snap = true; this.visFace = sim.player.face; this.watcher.on = false; this.nextWatch = 7; this.lastScare = -99; this.nextBlackout = 0; this.blackout = 0;
       let h = 7; for (const ch of sim.level.id) h = (h * 31 + ch.charCodeAt(0)) >>> 0; this.rng = h || 1;
       // eyes that watch from the abyss (cosmetic)
       this.eyes = [];
@@ -130,6 +146,9 @@ export class Renderer3D {
     gl.bindVertexArray(this.vaoS); gl.bindBuffer(gl.ARRAY_BUFFER, this.vboS);
     gl.bufferData(gl.ARRAY_BUFFER, this.mesh.batch.data.subarray(0, this.mesh.batch.n), gl.STATIC_DRAW);
     this.nS = this.mesh.batch.verts;
+    gl.bindVertexArray(this.vaoC); gl.bindBuffer(gl.ARRAY_BUFFER, this.vboC);
+    gl.bufferData(gl.ARRAY_BUFFER, this.mesh.ceil.data.subarray(0, this.mesh.ceil.n), gl.STATIC_DRAW);
+    this.nC = this.mesh.ceil.verts;
   }
 
   draw(a: DrawArgs) {
@@ -144,7 +163,8 @@ export class Renderer3D {
     this.cam.yaw = input.yaw; this.cam.pitch = mode === 'first' ? input.pitch : mode === 'visitor' ? input.pitch * 0.5 : input.pitch;
     if (mode === 'iso' || mode === 'classic') this.cam.yaw = (225 * Math.PI) / 180;
     const shakeAmt = S.reducedShake ? 0 : sim.shake;
-    updateCamera(this.cam, mode, sim, dt, this.snap, aspect, shakeAmt); this.snap = false;
+    const activeFocus = a.focus && now < a.focus.until ? { x: a.focus.x, y: a.focus.y } : null;
+    updateCamera(this.cam, mode, sim, dt, this.snap, aspect, shakeAmt, activeFocus, S.reducedShake); this.snap = false;
     const cs = this.cam;
     const proj = perspective(cs.fov, aspect, 0.08, 120);
     const view = lookAt(cs.ex, cs.ey, cs.ez, cs.tx, cs.ty, cs.tz);
@@ -177,10 +197,23 @@ export class Renderer3D {
       if (c.st === 'shake') fxb.box(x, c.top + zoff + 0.01, y, 1, 0.01, 1, [1, 0.15, 0.15], MAT.glow, 0.35);
     }
 
-    // ---- exits, fakes, flags
-    const walkable = (x: number, y: number) => { const c = sim.cells[y]?.[x]; return !!c && c.kind === 'floor' && !c.closed; };
-    const doorFace = (x: number, y: number) => { const o: [number, number, number][] = [[0, 1, 0], [1, 0, 1], [0, -1, 2], [-1, 0, 3]]; for (const [dx, dy, i] of o) if (walkable(x + dx, y + dy) && !walkable(x - dx, y - dy)) return i; for (const [dx, dy, i] of o) if (walkable(x + dx, y + dy)) return i; return 0; };
-    const door = (x: number, y: number, kind: 'real' | 'locked' | 'fake' | 'fakewin', state: number, t: number) => {
+    // ---- exits, fakes, flags (e.x/f.x are ALREADY tile-centered: ix + 0.5, iy + 0.5)
+    const c0 = (ix: number, iy: number) => sim.cells[iy]?.[ix]?.top ?? 0;
+    const walkable = (ix: number, iy: number) => { const c = sim.cells[iy]?.[ix]; return !!c && c.kind === 'floor' && !c.closed; };
+    const doorFace = (ix: number, iy: number) => {
+      // Face index maps to ang [0 (+Z/south), +PI/2 (+X/east), PI (-Z/north), -PI/2 (-X/west)]
+      const o: [number, number, number][] = [[0, 1, 0], [1, 0, 1], [0, -1, 2], [-1, 0, 3]];
+      // Prefer backing directly against a wall with open floor in front
+      for (const [dx, dy, i] of o) if (walkable(ix + dx, iy + dy) && !walkable(ix - dx, iy - dy)) return i;
+      // Otherwise face away from the closest nearby wall (2 tiles away) or toward the player's start
+      for (const [dx, dy, i] of o) if (walkable(ix + dx, iy + dy) && !walkable(ix - dx * 2, iy - dy * 2)) return i;
+      const sx = sim.start.x - (ix + 0.5), sy = sim.start.y - (iy + 0.5);
+      if (Math.abs(sx) >= Math.abs(sy)) return sx < 0 ? 3 : 1;
+      return sy < 0 ? 2 : 0;
+    };
+    const door = (cx: number, cy: number, kind: 'real' | 'locked' | 'fake' | 'fakewin', state: number, t: number) => {
+      const ix = Math.floor(cx), iy = Math.floor(cy);
+      const base = c0(ix, iy);
       const real = kind === 'real', locked = kind === 'locked';
       const glow = real ? '#4fe0d0' : locked ? '#ff3b4a' : kind === 'fakewin' ? '#46d6c8' : '#ffb347';
       let flick = 1;
@@ -188,37 +221,42 @@ export class Renderer3D {
       if (kind === 'fakewin') flick = state === 0 ? (noise(Math.floor(now * 5) + 7) > 0.15 ? 0.85 : 0.5) : 1;
       if (dark) flick = Math.max(flick, 0.7);
       if (locked) flick = 0.55 + 0.45 * Math.sin(now * 4) * (dark ? 0.3 : 1);
-      const f = doorFace(x, y); const ang = [0, Math.PI / 2, Math.PI, -Math.PI / 2][f];
-      const S2 = new Stack(); S2.T(x + 0.5, c0(x, y), y + 0.5).RY(ang).T(0, 0, -0.38);
+      const f = doorFace(ix, iy); const ang = [0, Math.PI / 2, Math.PI, -Math.PI / 2][f];
+      const S2 = new Stack(); S2.T(cx, base, cy).RY(ang).T(0, 0, -0.36);
       const slide = kind === 'fake' && state === 2 ? Math.min(1, t * 2) * 1.2 : 0;
       const gcol = rgb(glow);
       if (kind === 'fake' && state === 2) { S2.push().T(0, 0.85, 0.02); dyn.boxM(S2.m, 0.9, 1.7, 0.1, rgb('#242b34'), MAT.wall); S2.pop(); }
       else if (!(kind === 'fakewin' && state === 2)) {
         S2.push().T(slide, 0, 0);
         const open = kind === 'fake' && state >= 1;
-        for (const sd of [-1, 1]) { S2.push().T(sd * 0.43, 0.8, 0); dyn.boxM(S2.m, 0.1, 1.6, 0.16, rgb('#10151c'), MAT.metal); S2.pop(); }
-        S2.push().T(0, 1.65, 0); dyn.boxM(S2.m, 0.96, 0.12, 0.16, rgb('#10151c'), MAT.metal); S2.pop();
-        S2.push().T(0, 0.8, 0.0); const pc = open ? rgb('#fff1c8') : gcol; dyn.boxM(S2.m, 0.76, 1.5, 0.05, pc, MAT.glow, 1.2 * flick); S2.pop();
-        S2.push().T(0, 1.5, 0.04); dyn.boxM(S2.m, 0.5, 0.1, 0.02, rgb('#10151c'), MAT.metal); S2.pop();
+        for (const sd of [-1, 1]) { S2.push().T(sd * 0.44, 0.82, 0); dyn.boxM(S2.m, 0.11, 1.64, 0.18, rgb('#10151c'), MAT.metal); S2.pop(); }
+        S2.push().T(0, 1.68, 0); dyn.boxM(S2.m, 1.0, 0.14, 0.2, rgb('#10151c'), MAT.metal); S2.pop();
+        // Glowing sign strip on lintel
+        S2.push().T(0, 1.68, 0.105); dyn.boxM(S2.m, 0.58, 0.06, 0.02, gcol, MAT.glow, 1.3 * flick); S2.pop();
+        S2.push().T(0, 0.8, 0.0); const pc = open ? rgb('#fff1c8') : gcol; dyn.boxM(S2.m, 0.78, 1.54, 0.06, pc, MAT.glow, 1.25 * flick); S2.pop();
+        // Crossbar lock indicator when exit is locked
+        if (locked) {
+          S2.push().T(0, 0.82, 0.06); dyn.boxM(S2.m, 0.84, 0.1, 0.06, rgb('#10151c'), MAT.metal); S2.pop();
+          S2.push().T(0, 0.82, 0.095); dyn.boxM(S2.m, 0.16, 0.16, 0.04, rgb('#ff3b4a'), MAT.glow, 1.4); S2.pop();
+        }
         S2.pop();
-        lights.push({ x: x + 0.5, y: 1.1, z: y + 0.5, r: 4.5, col: [gcol[0] * 1.3 * flick, gcol[1] * 1.3 * flick, gcol[2] * 1.3 * flick], mode: 0, kind: 'exit' });
-        // glow disc on the floor and rising rings for the real exit
-        fxb.box(x + 0.1, c0(x, y) + 0.012, y + 0.1, 0.8, 0.004, 0.8, [gcol[0] * 0.5 * flick, gcol[1] * 0.5 * flick, gcol[2] * 0.5 * flick], MAT.glow, 0.55);
-        if (real) for (let i = 0; i < 3; i++) { const ph = (now * 0.8 + i / 3) % 1; const r = 0.15 + ph * 0.5; fxb.box(x + 0.5 - r, c0(x, y) + 0.02 + ph * 0.9, y + 0.5 - r, r * 2, 0.01, r * 2, [0.31 * (1 - ph), 0.88 * (1 - ph), 0.82 * (1 - ph)], MAT.glow, 0.8); }
+        lights.push({ x: cx, y: base + 1.1, z: cy, r: 4.8, col: [gcol[0] * 1.35 * flick, gcol[1] * 1.35 * flick, gcol[2] * 1.35 * flick], mode: 0, kind: 'exit' });
+        // glow disc on the floor and rising rings for the real exit (centered on tile!)
+        fxb.box(cx - 0.4, base + 0.012, cy - 0.4, 0.8, 0.004, 0.8, [gcol[0] * 0.5 * flick, gcol[1] * 0.5 * flick, gcol[2] * 0.5 * flick], MAT.glow, 0.55);
+        if (real) for (let i = 0; i < 3; i++) { const ph = (now * 0.8 + i / 3) % 1; const r = 0.15 + ph * 0.42; fxb.box(cx - r, base + 0.02 + ph * 0.9, cy - r, r * 2, 0.01, r * 2, [0.31 * (1 - ph), 0.88 * (1 - ph), 0.82 * (1 - ph)], MAT.glow, 0.8); }
       }
     };
-    const c0 = (x: number, y: number) => sim.cells[y]?.[x]?.top ?? 0;
     for (const e of sim.exits) door(e.x, e.y, sim.exitLocked ? 'locked' : 'real', 0, 0);
     for (const f of sim.fakes) {
       if (f.ch === 'X') {
         const rise = f.state === 0 ? 0.25 : f.state === 1 ? Math.min(1, 0.25 + f.t * 1.5) : 1;
-        const base = c0(f.x, f.y);
-        dyn.box(f.x + 0.49, base, f.y + 0.49, 0.03, 1.1, 0.03, rgb('#cfd6e0'), MAT.metal);
+        const base = c0(Math.floor(f.x), Math.floor(f.y));
+        dyn.box(f.x - 0.018, base, f.y - 0.018, 0.036, 1.15, 0.036, rgb('#cfd6e0'), MAT.metal);
         const col = f.state === 2 ? rgb('#ff3b4a') : f.state === 1 ? rgb('#4fe0a0') : rgb('#4fb0e0');
-        const fy = base + 0.9 * (0.4 + 0.6 * rise);
-        dyn.box(f.x + 0.5, fy - 0.1, f.y + 0.49, 0.4 + Math.sin(now * 5) * 0.02, 0.2, 0.02, col, MAT.glow, 0.5);
-        dyn.box(f.x + 0.3, base, f.y + 0.3, 0.4, 0.04, 0.4, rgb('#10151c'), MAT.metal);
-        lights.push({ x: f.x + 0.5, y: 0.9, z: f.y + 0.5, r: 2.4, col: [col[0], col[1], col[2]], mode: 0, kind: 'misc' });
+        const fy = base + 0.95 * (0.35 + 0.65 * rise);
+        dyn.box(f.x, fy - 0.1, f.y - 0.012, 0.42 + Math.sin(now * 5) * 0.02, 0.22, 0.024, col, MAT.glow, 0.65);
+        dyn.box(f.x - 0.18, base, f.y - 0.18, 0.36, 0.045, 0.36, rgb('#10151c'), MAT.metal);
+        lights.push({ x: f.x, y: base + 0.9, z: f.y, r: 2.6, col: [col[0], col[1], col[2]], mode: 0, kind: 'misc' });
       } else door(f.x, f.y, f.ch === 'F' ? 'fake' : 'fakewin', f.state, f.t);
     }
     // ---- shards
@@ -297,30 +335,35 @@ export class Renderer3D {
       fxb.box(bl.def.x - bl.def.len, 0.012, bl.def.y - bl.def.len, bl.def.len * 2, 0.004, bl.def.len * 2, [0.12, 0.03, 0.04], MAT.glow, 0.5);
       lights.push({ x: bl.def.x, y: 0.7, z: bl.def.y, r: 2.4, col: [0.5, 0.08, 0.1], mode: 0, kind: 'misc' });
     }
-    // ---- ambient emitters: steam, sparks, drips
+    // ---- ambient emitters: steam, sparks, drips (already centered at d.x, d.y)
     for (const d of sim.level.deco ?? []) {
       if (d.k !== 'steam' && d.k !== 'spark' && d.k !== 'drip') continue;
       if (Math.abs(d.x - p.x) > 18 || Math.abs(d.y - p.y) > 18) continue;
       const seed = noise(d.x * 3.1 + d.y * 7.7);
-      if (d.k === 'steam' && S.effects >= 1) for (let i = 0; i < 5; i++) { const t = ((now * 0.35 + i / 5 + seed) % 1); const g = 0.16 * (1 - t); fxb.billboard(d.x + 0.5 + Math.sin(i * 2 + now) * 0.08, 0.2 + t * 1.5, d.y + 0.5, 0.12 + t * 0.3, rx, ry, rz, ux, uy, uz, [g, g * 1.05, g * 1.1], 1); }
-      if (d.k === 'spark') { const per = 2.6 + seed * 2.2; const k = Math.floor((now + seed * 7) / per), ph = (now + seed * 7) % per; if (ph < 0.32) { const z = d.v ?? 1.1; if (ph < 0.09) lights.push({ x: d.x + 0.5, y: z, z: d.y + 0.5, r: 3.5, col: [1.4, 1.2, 0.7], mode: 0, kind: 'misc' }); for (let i = 0; i < 6; i++) { const an = noise(i * 3.1 + k * 13) * 6.28, sp = 0.5 + noise(i + k) * 0.9; fxb.billboard(d.x + 0.5 + Math.cos(an) * ph * sp, z - ph * ph * 3, d.y + 0.5 + Math.sin(an) * ph * sp, 0.02, rx, ry, rz, ux, uy, uz, [1.2 * (1 - ph / 0.32), 1.0 * (1 - ph / 0.32), 0.5], 1); } } }
-      if (d.k === 'drip') { const per = 1.7 + seed * 0.8; const t = (now + seed * 5) % per; if (t < 0.55) fxb.billboard(d.x + 0.5, 2.3 * (1 - (t / 0.55) ** 2), d.y + 0.5, 0.025, rx, ry, rz, ux, uy, uz, [0.5, 0.6, 0.7], 1); }
+      const ex = Number.isInteger(d.x) ? d.x + 0.5 : d.x;
+      const ez = Number.isInteger(d.y) ? d.y + 0.5 : d.y;
+      const base = c0(Math.floor(ex), Math.floor(ez));
+      if (d.k === 'steam' && S.effects >= 1) for (let i = 0; i < 5; i++) { const t = ((now * 0.35 + i / 5 + seed) % 1); const g = 0.16 * (1 - t); fxb.billboard(ex + Math.sin(i * 2 + now) * 0.08, base + 0.2 + t * 1.5, ez, 0.12 + t * 0.3, rx, ry, rz, ux, uy, uz, [g, g * 1.05, g * 1.1], 1); }
+      if (d.k === 'spark') { const per = 2.6 + seed * 2.2; const k = Math.floor((now + seed * 7) / per), ph = (now + seed * 7) % per; if (ph < 0.32) { const z = base + (d.v ?? 1.1); if (ph < 0.09) lights.push({ x: ex, y: z, z: ez, r: 3.5, col: [1.4, 1.2, 0.7], mode: 0, kind: 'misc' }); for (let i = 0; i < 6; i++) { const an = noise(i * 3.1 + k * 13) * 6.28, sp = 0.5 + noise(i + k) * 0.9; fxb.billboard(ex + Math.cos(an) * ph * sp, z - ph * ph * 3, ez + Math.sin(an) * ph * sp, 0.022, rx, ry, rz, ux, uy, uz, [1.2 * (1 - ph / 0.32), 1.0 * (1 - ph / 0.32), 0.5], 1); } } }
+      if (d.k === 'drip') { const per = 1.7 + seed * 0.8; const t = (now + seed * 5) % per; if (t < 0.55) fxb.billboard(ex, base + 2.3 * (1 - (t / 0.55) ** 2), ez, 0.025, rx, ry, rz, ux, uy, uz, [0.5, 0.65, 0.78], 1); }
     }
     // ---- particles
     for (const pt of sim.particles) { const al = Math.max(0, Math.min(1, pt.life / 0.5)); const c = rgb(pt.color.length === 4 || pt.color.length === 7 ? pt.color : '#ffffff'); fxb.billboard(pt.x, pt.z, pt.y, pt.size * 0.012 + 0.012, rx, ry, rz, ux, uy, uz, [c[0] * al, c[1] * al, c[2] * al], 1); }
 
     // ---- best-run ghost
     if (a.ghost) { const g = a.ghost; const gs = this.ghostAnim = (this.ghostAnim ?? 0) + dt * Math.min(1, g.speed / 4.4); drawHuman(dyn, { x: g.x, y: g.y, z: g.z, face: g.face, sex: a.sex, body: '#8fe8ff', accent: '#d8fbff', anim: gs, speed: g.speed, grounded: g.z < (sim.cells[Math.floor(g.y)]?.[Math.floor(g.x)]?.top ?? 0) + 0.08, vz: 0, landT: 0, react: 'none', dying: 0, won: false, now, ghost: true }, 3); fxb.billboard(g.x, g.z + 0.55, g.y, 0.55, rx, ry, rz, ux, uy, uz, [0.05, 0.16, 0.2], 1); }
-    // ---- the player
+    // ---- the player (smooth visual facing interpolation)
+    const df = ((p.face - this.visFace + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+    this.visFace += df * (dt > 0 ? Math.min(1, dt * 16) : 1);
     const dying = sim.phase === 'dying', resp = sim.phase === 'respawning', won = sim.phase === 'won';
     const speed = Math.hypot(p.vx, p.vy);
     const hidePlayer = mode === 'first';
     const support = supportTop(sim, p.x, p.y, p.z + 0.4);
     if (!hidePlayer && !(resp && Math.floor(sim.phaseT * 14) % 2) && !(dying && sim.phaseT > 0.9)) {
-      drawHuman(dyn, { x: p.x, y: p.y, z: p.z, face: p.face, sex: a.sex, body: a.skin.body, accent: a.skin.accent, anim: p.anim, speed, grounded: p.grounded, vz: p.vz, landT: p.landT, react: p.react, dying: dying ? sim.phaseT : 0, won, now }, 1);
+      drawHuman(dyn, { x: p.x, y: p.y, z: p.z, face: this.visFace, sex: a.sex, body: a.skin.body, accent: a.skin.accent, anim: p.anim, speed, grounded: p.grounded, vz: p.vz, landT: p.landT, react: p.react, dying: dying ? sim.phaseT : 0, won, now }, 1);
       const tcol = rgb(TCOL[tl]);
       // lantern on the backpack, tinted by tension
-      const lx = p.x - Math.cos(p.face) * 0.14, lz = p.y - Math.sin(p.face) * 0.14;
+      const lx = p.x - Math.cos(this.visFace) * 0.14, lz = p.y - Math.sin(this.visFace) * 0.14;
       dyn.box(lx - 0.035, p.z + 0.62, lz - 0.035, 0.07, 0.07, 0.07, tcol, MAT.glow, 1.3);
       fxb.billboard(lx, p.z + 0.65, lz, 0.2 + 0.03 * Math.sin(now * 6), rx, ry, rz, ux, uy, uz, [tcol[0] * 0.28, tcol[1] * 0.28, tcol[2] * 0.28], 1);
     }
@@ -428,6 +471,7 @@ export class Renderer3D {
     gl.uniform1f(U('uSight'), horror === 0 ? 99 : [0, 12, 8.5][horror] * camFar * (1 - tl * 0.05)); gl.uniform1f(U('uFx'), horror > 0 ? 1 : 0);
     gl.uniform1f(U('uAlpha'), 1);
     gl.bindVertexArray(this.vaoS); gl.drawArrays(gl.TRIANGLES, 0, this.nS);
+    if (this.nC > 0) { gl.bindVertexArray(this.vaoC); gl.drawArrays(gl.TRIANGLES, 0, this.nC); }
     gl.bindVertexArray(this.vaoD); gl.drawArrays(gl.TRIANGLES, 0, dyn.verts);
     // ---- contact shadows (multiplied in), then additive effects
     gl.disable(gl.CULL_FACE); gl.useProgram(this.pFx); gl.enable(gl.BLEND); gl.blendFunc(gl.DST_COLOR, gl.ZERO); gl.depthMask(false);
@@ -442,7 +486,7 @@ export class Renderer3D {
     gl.bindVertexArray(this.vaoF); gl.drawArrays(gl.TRIANGLES, 0, fxb.verts);
     gl.depthMask(true); gl.disable(gl.BLEND); gl.bindVertexArray(null);
 
-    this.drawOverlay(sim, S, now, horror, mode);
+    this.drawOverlay(sim, S, now, dt, horror, mode);
   }
 
   // The watcher: a cosmetic silhouette with glowing eyes that appears at the edge of the dark and vanishes when looked at.
@@ -473,7 +517,7 @@ export class Renderer3D {
     this.nextWatch = now + 3;
   }
 
-  private drawOverlay(sim: Sim, S: Settings, now: number, horror: number, mode: CamMode) {
+  private drawOverlay(sim: Sim, S: Settings, now: number, dt: number, horror: number, mode: CamMode) {
     const ctx = this.fx; const W = this.cssW, H = this.cssH;
     ctx.clearRect(0, 0, W, H);
     const tl = sim.tensionLevel;
@@ -500,14 +544,18 @@ export class Renderer3D {
     if (this.fear > 0 && sim.phase === 'playing') {
       if (this.nextBlackout === 0) this.nextBlackout = now + 8; // horror levels: sudden blackouts with a pale shape in the dark
       if (now > this.nextBlackout && this.blackout <= 0) { this.blackout = this.fear === 2 ? 0.55 : 0.3; this.nextBlackout = now + (this.fear === 2 ? 9 : 16) + this.rand() * 9; if (this.fear === 2) this.onScare?.('watch'); }
-      if (this.blackout > 0) { ctx.fillStyle = `rgba(0,0,0,${Math.min(0.96, this.blackout * 2.2)})`; ctx.fillRect(0, 0, W, H); if (this.fear === 2 && this.blackout < 0.4 && !S.reducedFlash) { ctx.fillStyle = 'rgba(210,225,230,0.16)'; ctx.beginPath(); ctx.ellipse(W * (0.3 + 0.4 * noise(Math.floor(now * 3))), H * 0.55, W * 0.035, H * 0.2, 0, 0, 7); ctx.fill(); } this.blackout -= 1 / 60; }
+      if (this.blackout > 0) { ctx.fillStyle = `rgba(0,0,0,${Math.min(0.96, this.blackout * 2.2)})`; ctx.fillRect(0, 0, W, H); if (this.fear === 2 && this.blackout < 0.4 && !S.reducedFlash) { ctx.fillStyle = 'rgba(210,225,230,0.16)'; ctx.beginPath(); ctx.ellipse(W * (0.3 + 0.4 * noise(Math.floor(now * 3))), H * 0.55, W * 0.035, H * 0.2, 0, 0, 7); ctx.fill(); } this.blackout = Math.max(0, this.blackout - dt); }
     }
-    if (this.scareFlash > 0) { if (!S.reducedFlash) { ctx.fillStyle = `rgba(255,255,255,${this.scareFlash * 0.35})`; ctx.fillRect(0, 0, W, H); } this.scareFlash = Math.max(0, this.scareFlash - 0.12); }
+    if (this.scareFlash > 0) { if (!S.reducedFlash) { ctx.fillStyle = `rgba(255,255,255,${this.scareFlash * 0.35})`; ctx.fillRect(0, 0, W, H); } this.scareFlash = Math.max(0, this.scareFlash - dt * 7.2); }
     if (sim.phase === 'dying') {
       const q = Math.min(1, sim.phaseT / 0.9);
       ctx.fillStyle = `rgba(120,0,10,${0.4 * q})`; ctx.fillRect(0, 0, W, H);
       ctx.fillStyle = `rgba(0,0,0,${0.8 * Math.max(0, (q - 0.4) / 0.6)})`; ctx.fillRect(0, 0, W, H);
     } else if (sim.phase === 'respawning') { ctx.fillStyle = `rgba(0,0,0,${0.8 * (1 - sim.phaseT / 0.55)})`; ctx.fillRect(0, 0, W, H); }
-    if (mode === 'first') { ctx.fillStyle = 'rgba(255,255,255,0.35)'; ctx.fillRect(W / 2 - 1, H / 2 - 1, 3, 3); }
+    if (mode === 'first') {
+      ctx.fillStyle = sim.prompt ? 'rgba(79,224,208,0.85)' : 'rgba(255,255,255,0.45)';
+      ctx.fillRect(W / 2 - 1.5, H / 2 - 1.5, 3, 3);
+      if (sim.prompt) { ctx.strokeStyle = 'rgba(79,224,208,0.75)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(W / 2, H / 2, 9, 0, Math.PI * 2); ctx.stroke(); }
+    }
   }
 }

@@ -82,9 +82,11 @@ class AudioEngine {
       if (now - this.lastStep < 0.05) return;
       this.lastStep = now;
       const surf = name.slice(5);
-      if (surf === 'metal') { this.tone(420 + Math.random() * 60, 0.07, 'square', 0.05); this.noise(0.06, 0.08, 3000, 1800, 3); }
+      if (surf === 'metal') { this.tone(420 + Math.random() * 80, 0.07, 'square', 0.045); this.noise(0.06, 0.08, 3000, 1800, 3); }
+      else if (surf === 'hollow') { this.tone(175 + Math.random() * 35, 0.08, 'triangle', 0.11, { slide: 110 }); this.noise(0.055, 0.08, 950, 320, 2.2); }
+      else if (surf === 'glitch') { this.tone(760 + Math.random() * 520, 0.045, 'square', 0.045, { slide: 280 }); this.noise(0.05, 0.07, 4200, 1400, 3, 'highpass'); }
       else if (surf === 'raised') this.noise(0.07, 0.12, 700, 300, 1.2);
-      else this.noise(0.06, 0.1, 500 + Math.random() * 200, 220, 1.4);
+      else this.noise(0.06, 0.095, 480 + Math.random() * 220, 210, 1.4);
       return;
     }
     switch (name) {
@@ -127,33 +129,54 @@ class AudioEngine {
     const c = this.ctx; if (!c) return;
     this.stopBed();
     this.theme = worldTheme;
-    const base = mode === 'menu' ? 49 : 55;
+    // Per-world musical root & chord voicing for distinct atmospheres across all 11 worlds
+    const ROOTS = [55, 49, 46.25, 61.74, 58.27, 51.91, 43.65, 65.41, 41.2, 48.99, 55];
+    const CHORDS: [number, number, number][] = [
+      [0, 3, 7],   // Facility: cold A minor
+      [0, 3, 6],   // Mansion: haunted diminished
+      [0, 1, 7],   // Sewers: phrygian dark
+      [0, 5, 7],   // Frost: icy suspended
+      [0, 3, 10],  // Neon: dark synth minor 7th
+      [0, 1, 6],   // Temple: desert tritone
+      [0, 2, 7],   // Reactor: industrial sus2
+      [0, 4, 8],   // Carnival: eerie augmented
+      [0, 6, 11],  // Void: abyssal dissonant
+      [0, 1, 5],   // Inferno: deep rumbling
+      [0, 3, 9],   // Silent Ward: clinical hollow
+    ];
+    const wIdx = Math.abs(worldTheme) % ROOTS.length;
+    const base = mode === 'menu' ? 49 : ROOTS[wIdx];
+    const chord = mode === 'menu' ? [0, 3, 7] : CHORDS[wIdx];
     // ambient: electrical hum + low drone through a filter
     const gain = c.createGain(); gain.gain.value = 0.0001; gain.gain.setTargetAtTime(0.22, c.currentTime, 1.5);
-    const filt = c.createBiquadFilter(); filt.type = 'lowpass'; filt.frequency.value = 400;
-    const osc = [base, base * 1.5, 120].map((f, i) => { const o = c.createOscillator(); o.type = i === 2 ? 'sine' : 'sawtooth'; o.frequency.value = f; const og = c.createGain(); og.gain.value = i === 2 ? 0.05 : 0.5; o.connect(og); og.connect(filt); o.start(); return o; });
+    const filt = c.createBiquadFilter(); filt.type = 'lowpass'; filt.frequency.value = 380;
+    const osc = [base, base * 1.5, 120].map((f, i) => { const o = c.createOscillator(); o.type = i === 2 ? 'sine' : 'sawtooth'; o.frequency.value = f; const og = c.createGain(); og.gain.value = i === 2 ? 0.045 : 0.48; o.connect(og); og.connect(filt); o.start(); return o; });
     filt.connect(gain); gain.connect(this.bus.ambient);
     this.ambient = { osc, gain, filt };
-    // music: slow minor pad + tension-driven pulse
+    // music: slow world-tuned pad + dynamic tension-driven pulse
     const mg = c.createGain(); mg.gain.value = 0.0001; mg.gain.setTargetAtTime(mode === 'menu' ? 0.25 : 0.12, c.currentTime, 2);
     mg.connect(this.bus.music);
-    const pad = [0, 3, 7].map((semi) => { const g = c.createGain(); g.gain.value = 0.3; const o = c.createOscillator(); o.type = 'sine'; o.frequency.value = base * 2 * Math.pow(2, semi / 12); o.connect(g); g.connect(mg); o.start(); this.ambient!.osc.push(o); return g; });
+    const pad = chord.map((semi) => { const g = c.createGain(); g.gain.value = 0.28; const o = c.createOscillator(); o.type = 'sine'; o.frequency.value = base * 2 * Math.pow(2, semi / 12); o.connect(g); g.connect(mg); o.start(); this.ambient!.osc.push(o); return g; });
     const pulse = c.createGain(); pulse.gain.value = 0; pulse.connect(mg);
-    const timer = window.setInterval(() => {
-      if (!this.ready) return;
-      // heartbeat-like pulse whose rate/volume follow tension; silence at calm = suspense
+    const state = { gain: mg, pulse, pad, timer: 0 };
+    const tick = () => {
+      if (this.music !== state) return;
       const t = this.tension;
-      if (t < 1) return;
-      const o = c.createOscillator(); o.type = 'sine'; o.frequency.value = 55; const g = c.createGain();
-      const now = c.currentTime; g.gain.setValueAtTime(0.0001, now); g.gain.exponentialRampToValueAtTime(0.15 + t * 0.08, now + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
-      o.connect(g); g.connect(pulse); pulse.gain.value = 1; o.start(now); o.stop(now + 0.25);
-      if (t >= 3) this.tone(1000, 0.05, 'square', 0.05, { bus: 'music', delay: 0.25 });
-    }, 700);
-    this.music = { gain: mg, pulse, pad, timer };
+      const delayMs = t >= 4 ? 330 : t >= 3 ? 470 : t >= 2 ? 680 : 920;
+      if (this.ready && t >= 1) {
+        const o = c.createOscillator(); o.type = 'sine'; o.frequency.value = base; const g = c.createGain();
+        const now = c.currentTime; g.gain.setValueAtTime(0.0001, now); g.gain.exponentialRampToValueAtTime(0.14 + t * 0.075, now + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
+        o.connect(g); g.connect(pulse); pulse.gain.value = 1; o.start(now); o.stop(now + 0.25);
+        if (t >= 3) this.tone(920 + wIdx * 30, 0.045, 'square', 0.045, { bus: 'music', delay: delayMs / 2000 });
+      }
+      state.timer = window.setTimeout(tick, delayMs);
+    };
+    state.timer = window.setTimeout(tick, 700);
+    this.music = state;
   }
   stopBed() {
     const c = this.ctx;
-    if (this.music) { clearInterval(this.music.timer); this.music.gain.gain.setTargetAtTime(0.0001, c!.currentTime, 0.2); this.music = null; }
+    if (this.music) { clearTimeout(this.music.timer); this.music.gain.gain.setTargetAtTime(0.0001, c!.currentTime, 0.2); this.music = null; }
     if (this.ambient) { const a = this.ambient; a.gain.gain.setTargetAtTime(0.0001, c!.currentTime, 0.2); setTimeout(() => a.osc.forEach((o) => { try { o.stop(); } catch { /* */ } }), 800); this.ambient = null; }
   }
   /** 0..4 tension: opens the filter, raises the drone, quickens the pulse. */

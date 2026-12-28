@@ -45,39 +45,42 @@ void main(){
   vec3 col=vCol;
   float spec=0.0;
   if (vMat==1.0){ // floor: tile seams, grime, wear
-    vec2 g=fract(vPos.xz); float seam=smoothstep(0.0,0.035,min(min(g.x,1.0-g.x),min(g.y,1.0-g.y)));
+    vec2 g=fract(vPos.xz); float seam=smoothstep(0.0,0.032,min(min(g.x,1.0-g.x),min(g.y,1.0-g.y)));
     float n=vn(vPos.xz*3.1)*0.6+vn(vPos.xz*11.0)*0.4;
-    col*= (0.84+0.28*n)*(0.7+0.3*seam);
-    spec=0.25;
+    col*= (0.85+0.26*n)*(0.74+0.26*seam);
+    spec=0.28;
   } else if (vMat==2.0){ // wall: panels, rust streaks, rivets
     float n=vn(vec2(vPos.x+vPos.z,vPos.y)*vec2(1.7,2.3))*0.5+vn(vec2(vPos.x+vPos.z,vPos.y)*5.0)*0.5;
     float band=smoothstep(0.0,0.03,abs(fract(vPos.y*2.2)-0.5)-0.46+0.03);
     float vs=abs(fract((vPos.x+vPos.z)*1.0)-0.5);
-    col*=(0.72+0.5*n)*(0.78+0.22*band)*(0.88+0.12*smoothstep(0.0,0.05,0.5-vs));
+    col*=(0.74+0.48*n)*(0.78+0.22*band)*(0.88+0.12*smoothstep(0.0,0.05,0.5-vs));
     float streak=vn(vec2((vPos.x+vPos.z)*7.0,vPos.y*0.8));
-    col=mix(col,col*vec3(1.1,0.8,0.65),0.35*smoothstep(0.55,0.9,streak)*(1.0-clamp(vPos.y/1.8,0.0,1.0)));
+    col=mix(col,col*vec3(1.1,0.8,0.65),0.32*smoothstep(0.55,0.9,streak)*(1.0-clamp(vPos.y/1.8,0.0,1.0)));
+    spec=0.08;
   } else if (vMat==3.0){ // metal
     float br=vn(vec2(vPos.x*40.0+vPos.z*40.0,vPos.y*3.0));
-    col*=0.85+0.25*br; spec=0.7;
-  } else if (vMat==5.0){ spec=0.12; }
+    col*=0.85+0.25*br; spec=0.72;
+  } else if (vMat==5.0){ spec=0.14; }
+  else if (vMat==6.0){ spec=0.08; }
   vec3 lit;
   if (vMat==4.0){ lit=col*(1.0+vEm); }
   else {
     float hemi=N.y*0.5+0.5;
     vec3 amb=mix(uAmbDn,uAmbUp,hemi);
+    float ndl=max(dot(N,uSunDir),0.0);
     float sh=1.0;
     if (uShadowOn>0.5){
       vec3 lp=vLP.xyz/vLP.w*0.5+0.5;
       if (lp.x>0.0&&lp.x<1.0&&lp.y>0.0&&lp.y<1.0&&lp.z<1.0){
+        float bias=max(0.0045*(1.0-ndl),0.0018);
         float acc=0.0;
         for(int i=-1;i<=1;i++)for(int j=-1;j<=1;j++){
           float dd=texture(uShadow,lp.xy+vec2(i,j)*uShadowTexel).r;
-          acc+= (lp.z-0.0035>dd)?0.0:1.0;
+          acc+= (lp.z-bias>dd)?0.0:1.0;
         }
-        sh=mix(0.25,1.0,acc/9.0);
+        sh=mix(0.28,1.0,acc/9.0);
       }
     }
-    float ndl=max(dot(N,uSunDir),0.0);
     vec3 L=amb+uSunCol*ndl*sh;
     vec3 V=normalize(uCam-vPos);
     // point lights
@@ -97,25 +100,29 @@ void main(){
       float c=dot(-l,uFlDir);
       if(c>uFlCos){
         float cone=smoothstep(uFlCos,mix(uFlCos,1.0,0.45),c);
-        float att=clamp(1.0-dist/11.0,0.0,1.0); att*=att;
+        float att=clamp(1.0-dist/12.5,0.0,1.0); att*=att;
         float nd=max(dot(N,l),0.0)*0.8+0.2;
-        float grain=0.92+0.08*vn(vPos.xz*15.0+uTime*3.0);
+        float grain=0.93+0.07*vn(vPos.xz*15.0+uTime*3.0);
         L+=uFlCol*cone*att*nd*uFlOn*grain;
         if(spec>0.0){ vec3 hv=normalize(l+V); L+=uFlCol*cone*att*pow(max(dot(N,hv),0.0),30.0)*spec*uFlOn; }
       }
     }
+    // subtle rim highlight on characters & props for clear silhouettes in dim rooms
+    float rim=pow(1.0-max(dot(N,V),0.0),3.0);
+    if(vMat>=5.0) L+=uAmbUp*rim*0.45;
     lit=col*L+col*vEm;
   }
   // darkness closes in around the player; fog tints the distance
   float pd=length(vPos.xz-uPlayer.xz);
   float sight=smoothstep(uSight*0.55,uSight*1.25,pd);
-  lit=mix(lit,lit*0.12,sight*uFx);
+  float sightK=vMat==4.0 ? 0.45 : 1.0;
+  lit=mix(lit,lit*0.14,sight*uFx*sightK);
   float fd=length(vPos-uCam);
   float fog=1.0-exp(-fd*fd*uFogD*uFogD);
-  lit=mix(lit,uFog,clamp(fog,0.0,1.0));
-  // soft filmic curve + slight contrast
-  lit=lit/(1.0+lit*0.35);
-  outC=vec4(pow(lit,vec3(0.4545)),uAlpha);
+  lit=mix(lit,uFog,clamp(fog*(vMat==4.0 ? 0.65 : 1.0),0.0,1.0));
+  // crisp filmic curve
+  lit=(lit*(2.51*lit+0.03))/(lit*(2.43*lit+0.59)+0.14);
+  outC=vec4(pow(clamp(lit,0.0,1.0),vec3(0.4545)),uAlpha);
 }`;
 
 export const DEPTH_VS = `#version 300 es
