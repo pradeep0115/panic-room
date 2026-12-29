@@ -13,12 +13,16 @@ export function Minimap({
   yawRef,
   horror,
   accent,
+  touch = false,
+  onToggle,
 }: {
   simRef: { current: Sim | null };
   ghostRef: { current: (GhostPose & { speed: number }) | null };
   yawRef: { current: number };
   horror: boolean;
   accent: string;
+  touch?: boolean;
+  onToggle?: () => void;
 }) {
   const cvRef = useRef(null as HTMLCanvasElement | null);
   const seenRef = useRef({ id: '', w: 0, h: 0, data: new Uint8Array(0) });
@@ -162,9 +166,14 @@ export function Minimap({
   }, [simRef, ghostRef, yawRef, horror, accent]);
 
   return (
-    <div className="minimap" aria-hidden="true" title="Tactical map (press M to toggle)">
+    <div
+      className="minimap"
+      aria-label="Tactical minimap"
+      title={touch ? 'Tap to hide tactical map' : 'Tactical map (press M or click to toggle)'}
+      onClick={(e: any) => { e.stopPropagation(); onToggle?.(); }}
+    >
       <canvas ref={cvRef} className="minimapCv" />
-      <span className="minimapKey">M</span>
+      {!touch && <span className="minimapKey">M</span>}
     </div>
   );
 }

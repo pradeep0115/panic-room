@@ -4,6 +4,8 @@ import { getSave, updateSave, useSave } from '../save/save';
 export const MAX_TOKENS = 10;
 export const REGEN_MS = 120_000; // one token every 2 minutes (full recharge from 0 = 20 min)
 export const RESPAWNS_PER_TOKEN = 6;
+export const DAILY_BONUS_MS = 24 * 60 * 60 * 1000; // once every 24 hours
+export const DAILY_BONUS_TOKENS = 5;
 
 export interface Wallet { tokens: number; at: number }
 
@@ -30,6 +32,33 @@ export function spendToken(now = Date.now()): boolean {
   return true;
 }
 
+/** Whether the player can claim their free daily supply bonus (grants +5 tokens up to MAX_TOKENS). */
+export function canClaimDaily(dailyBonusAt: number, now = Date.now()): boolean {
+  if (dailyBonusAt <= 0) return true;
+  if (now < dailyBonusAt) return false; // clock moved backwards
+  return now - dailyBonusAt >= DAILY_BONUS_MS;
+}
+
+/** Claim the free daily token refill. Returns true if granted. */
+export function claimDailyBonus(now = Date.now()): boolean {
+  const cur = getSave();
+  if (!canClaimDaily(cur.dailyBonusAt, now)) return false;
+  const s = settle(cur.wallet, now);
+  if (s.tokens >= MAX_TOKENS) return false;
+  updateSave((d) => {
+    const settled = settle(d.wallet, now);
+    const nextTokens = Math.min(MAX_TOKENS, settled.tokens + DAILY_BONUS_TOKENS);
+    d.wallet = { tokens: nextTokens, at: nextTokens >= MAX_TOKENS ? now : settled.at };
+    d.dailyBonusAt = now;
+  });
+  return true;
+}
+
+/** Refill tokens to full (awarded when conquering a World). */
+export function refillTokens(now = Date.now()): void {
+  updateSave((d) => { d.wallet = { tokens: MAX_TOKENS, at: now }; });
+}
+
 export const fmtMs = (ms: number) => { const s = Math.ceil(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 
 /** Live wallet view; re-renders every second so the countdown ticks. */
@@ -37,5 +66,6 @@ export function useWallet() {
   const save = useSave();
   const [now, setNow] = useState(Date.now());
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
-  return view(save.wallet, now);
+  const v = view(save.wallet, now);
+  return { ...v, dailyReady: canClaimDaily(save.dailyBonusAt, now) && !v.full };
 }

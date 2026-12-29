@@ -1,10 +1,10 @@
-// Unified keyboard + touch input. Screen-space intent is converted to world-space
-// for the isometric camera (screen-up == world (-x,-y)), so movement feels identical
-// on desktop and mobile.
+// Unified keyboard + touch + Bluetooth gamepad input.
+// Screen-space intent is converted to world-space so movement feels identical across desktop, mobile, and controller.
 import type { Input } from '../engine/sim';
 
 class InputState {
   private keys = new Set<string>();
+  private prevPadBtns: boolean[] = [];
   /** touch joystick in screen space, -1..1 (x right, y down) */
   joy = { x: 0, y: 0 };
   touchJump = false;
@@ -23,11 +23,19 @@ class InputState {
   camSens = 1;
   onCamera: (() => void) | null = null;
   onMap: (() => void) | null = null;
+
   lookBy(dx: number, dy: number) {
     this.yaw += dx * 0.006 * this.camSens;
     const lim = this.camMode === 'first' ? 1.25 : 1.1;
     const lo = this.camMode === 'first' ? -1.25 : 0.05;
     this.pitch = Math.max(lo, Math.min(lim, this.pitch + (this.camMode === 'first' ? -dy : dy) * 0.005 * this.camSens));
+  }
+
+  recenter(faceYaw: number) {
+    if (this.camMode === 'third' || this.camMode === 'first' || this.camMode === 'visitor') {
+      this.yaw = faceYaw;
+      this.pitch = this.camMode === 'first' ? 0 : this.camMode === 'visitor' ? 0.2 : 0.32;
+    }
   }
 
   attach() {
@@ -66,6 +74,37 @@ class InputState {
   };
   private ku = (e: KeyboardEvent) => { this.keys.delete(e.key.toLowerCase()); };
 
+  private pollGamepad(dt: number): { sx: number; sy: number; jump: boolean } {
+    if (typeof navigator === 'undefined' || !navigator.getGamepads) return { sx: 0, sy: 0, jump: false };
+    const pads = navigator.getGamepads();
+    let pad: Gamepad | null = null;
+    for (let i = 0; i < pads.length; i++) if (pads[i]?.connected) { pad = pads[i]; break; }
+    if (!pad) { this.prevPadBtns.length = 0; return { sx: 0, sy: 0, jump: false }; }
+    const btn = (idx: number) => !!pad!.buttons[idx]?.pressed;
+    const edge = (idx: number) => btn(idx) && !this.prevPadBtns[idx];
+    if (edge(0)) this.jumpQueued = true; // A / Cross -> Jump
+    if (edge(2) || edge(1)) this.interactQueued = true; // X / B -> Interact
+    if (edge(3)) this.onCamera?.(); // Y / Triangle -> Camera
+    if (edge(9)) this.onPause?.(); // Start -> Pause
+    if (edge(8)) this.onMap?.(); // Select / Back -> Map
+    for (let i = 0; i < Math.min(16, pad.buttons.length); i++) this.prevPadBtns[i] = btn(i);
+
+    // Left stick or D-pad movement
+    let sx = pad.axes[0] ?? 0;
+    let sy = pad.axes[1] ?? 0;
+    if (Math.hypot(sx, sy) < 0.18) { sx = 0; sy = 0; }
+    if (btn(14)) sx = -1; if (btn(15)) sx = 1;
+    if (btn(12)) sy = -1; if (btn(13)) sy = 1;
+
+    // Right stick look (3rd / 1st / visitor)
+    const rx = pad.axes[2] ?? 0, ry = pad.axes[3] ?? 0;
+    if (Math.hypot(rx, ry) > 0.18 && (this.camMode === 'third' || this.camMode === 'first' || this.camMode === 'visitor')) {
+      const k = 380 * Math.max(0, Math.min(dt, 0.05));
+      this.lookBy(rx * k, ry * k);
+    }
+    return { sx, sy, jump: btn(0) };
+  }
+
   /** Read the current input as a world-space Input. */
   read(dt = 1 / 60): Input {
     const k = this.keys;
@@ -85,6 +124,10 @@ class InputState {
         sy = (this.joy.y / m) * sc;
       }
     }
+    const gp = this.pollGamepad(dt);
+    if (sx === 0 && sy === 0 && (gp.sx !== 0 || gp.sy !== 0)) {
+      sx = gp.sx; sy = gp.sy;
+    }
     const turn = 3.0 * Math.max(0, Math.min(dt, 0.05)) * this.camSens;
     if (this.keys.has('q')) this.yaw -= turn;
     if (this.keys.has('x')) this.yaw += turn;
@@ -95,7 +138,7 @@ class InputState {
       wx = c * f - s2 * sx; wy = s2 * f + c * sx;
       const m2 = Math.hypot(wx, wy), sm = Math.min(1, Math.hypot(sx, sy));
       if (m2 > 0) { wx = (wx / m2) * sm; wy = (wy / m2) * sm; }
-      return { mx: wx, my: wy, jump: k.has(' ') || k.has('spacebar') || this.touchJump || this.consumeJump(), interact: this.consumeInteract() };
+      return { mx: wx, my: wy, jump: k.has(' ') || k.has('spacebar') || this.touchJump || gp.jump || this.consumeJump(), interact: this.consumeInteract() };
     }
     if (kb && this.moveMode === 'grid') { wx = sx; wy = sy; }
     const mag = Math.hypot(wx, wy);
@@ -103,7 +146,7 @@ class InputState {
     if (mag > 0) { wx = (wx / mag) * Math.min(1, smag); wy = (wy / mag) * Math.min(1, smag); }
     const interact = this.interactQueued;
     this.interactQueued = false;
-    const jump = k.has(' ') || k.has('spacebar') || this.touchJump || this.jumpQueued;
+    const jump = k.has(' ') || k.has('spacebar') || this.touchJump || gp.jump || this.jumpQueued;
     this.jumpQueued = false;
     return { mx: wx, my: wy, jump, interact };
   }

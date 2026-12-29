@@ -1,32 +1,38 @@
 {
   "name": "panic-room",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
-  "description": "PANIC ROOM - isometric suspense/prank trap-survival game (MVP)",
+  "description": "PANIC ROOM — 3D & isometric suspense trap-survival adventure across 100 levels and 11 worlds",
   "type": "module",
   "scripts": {
     "dev": "node build.mjs --watch --serve",
-    "deploy": "node build.mjs && npx wrangler deploy",
+    "deploy": "node build.mjs --release && npx wrangler deploy",
     "build": "node build.mjs",
+    "build:release": "node build.mjs --release",
     "preview": "node build.mjs --serve-only",
     "test": "tsx tests/sim.test.ts",
     "test:traps": "tsx tests/levels.trap.ts",
     "test:e2e": "node tests/e2e.mjs && node tests/e2e_tokens.mjs",
     "gen:levels": "tsx tools/genlevels.ts merge",
     "e2e": "node tests/e2e.mjs",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "android:sync": "node build.mjs --release && npx cap sync android"
   },
   "dependencies": {
+    "@capacitor/android": "^9.2.1",
+    "@capacitor/app": "^9.0.3",
+    "@capacitor/core": "^9.2.1",
     "react": "^19.2.0",
     "react-dom": "^19.2.0"
   },
   "devDependencies": {
-    "esbuild": "*",
-    "typescript": "^6.0.0",
-    "tsx": "^4.0.0",
-    "@types/react": "^19.0.0",
+    "@capacitor/cli": "^9.2.1",
     "@types/node": "^22.0.0",
-    "@types/react-dom": "^19.0.0"
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "esbuild": "*",
+    "tsx": "^4.0.0",
+    "typescript": "^6.0.0"
   },
   "plannedDependencies": {
     "note": "Not installed in the build sandbox (no registry access). Planned for the Three.js renderer swap:",

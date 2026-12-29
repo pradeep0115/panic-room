@@ -1,9 +1,32 @@
 {
+  "id": "/panic-room",
   "name": "PANIC ROOM",
   "short_name": "PANIC ROOM",
+  "description": "A 3D suspense and trap-survival adventure across 100 handcrafted levels and 11 worlds. Nothing is what it seems — but it is always fair.",
   "display": "fullscreen",
   "orientation": "landscape",
-  "background_color": "#06080c",
-  "theme_color": "#06080c",
-  "start_url": "."
+  "background_color": "#05070c",
+  "theme_color": "#05070c",
+  "start_url": ".",
+  "categories": ["games", "action", "puzzle"],
+  "icons": [
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
 }

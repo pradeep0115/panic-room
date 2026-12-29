@@ -8,20 +8,114 @@ import { Levels, Menu, Worlds, continueTarget } from '../ui/screens/Menu';
 import { About, Achievements, Character, ErrorScreen, Legal, Ranks } from '../ui/screens/Meta';
 import { SettingsView } from '../ui/screens/Settings';
 
+const isPortraitPhone = () =>
+  typeof window !== 'undefined' &&
+  ('ontouchstart' in window || (navigator.maxTouchPoints ?? 0) > 0) &&
+  window.innerWidth < 560 &&
+  window.innerHeight > window.innerWidth * 1.15;
+
 export function App() {
   const save = useSave();
   const [scr, setScr] = useState('splash');
+  const scrRef = useRef('splash');
+  scrRef.current = scr;
   const stack = useRef([] as string[]);
   const [levelId, setLevelId] = useState('w1-l1');
   const [worldSel, setWorldSel] = useState(undefined as string | undefined);
   const [unlocked, setUnlocked] = useState(false);
   const [offline, setOffline] = useState(typeof navigator !== 'undefined' && navigator.onLine === false);
   const [offlineSeen, setOfflineSeen] = useState(false);
+  const [toast, setToast] = useState('');
+  const [portraitWarn, setPortraitWarn] = useState(isPortraitPhone);
+  const [portraitDismissed, setPortraitDismissed] = useState(false);
+  const backTapAt = useRef(0);
 
-  const go = (s: string) => { stack.current.push(scr); setScr(s); };
+  const go = (s: string) => {
+    stack.current.push(scrRef.current);
+    setScr(s);
+    try { window.history.pushState({ scr: s }, ''); } catch { /* ignore */ }
+  };
   const back = () => setScr(stack.current.pop() ?? 'menu');
   const root = (s: string) => { stack.current = []; setScr(s); };
-  const play = (id: string) => { setLevelId(id); root('game'); };
+  const play = (id: string) => {
+    setLevelId(id);
+    stack.current = ['levels'];
+    setScr('game');
+    try { window.history.pushState({ scr: 'game', id }, ''); } catch { /* ignore */ }
+  };
+
+  // Native Android hardware Back button (Capacitor App plugin) + mobile browser popstate fallback
+  useEffect(() => {
+    let toastTimer = 0;
+    const showToast = (msg: string) => {
+      setToast(msg);
+      clearTimeout(toastTimer);
+      toastTimer = window.setTimeout(() => setToast(''), 2000);
+    };
+    const handleHardwareBack = () => {
+      const cur = scrRef.current;
+      if (cur === 'game') {
+        window.dispatchEvent(new CustomEvent('panic:back'));
+        return;
+      }
+      if (cur === 'splash') return;
+      if (stack.current.length > 0) {
+        audio.play('ui-back');
+        setScr(stack.current.pop() ?? 'menu');
+        return;
+      }
+      if (cur !== 'menu' && cur !== 'welcome') {
+        audio.play('ui-back');
+        setScr('menu');
+        return;
+      }
+      // Double-tap Back on main menu to exit Android app cleanly
+      const now = Date.now();
+      const capApp = (window as any).Capacitor?.Plugins?.App;
+      if (now - backTapAt.current < 1800) {
+        capApp?.exitApp?.();
+      } else {
+        backTapAt.current = now;
+        if (capApp) showToast('Press Back again to exit');
+      }
+    };
+
+    let capHandle: any = null;
+    try {
+      const capApp = (window as any).Capacitor?.Plugins?.App;
+      if (capApp?.addListener) {
+        capHandle = capApp.addListener('backButton', () => handleHardwareBack());
+      }
+    } catch { /* running on web */ }
+
+    const onPop = () => {
+      if (scrRef.current === 'game') {
+        // Re-push guard entry so browser Back pauses instead of leaving the page
+        try { window.history.pushState({ scr: 'game' }, ''); } catch { /* ignore */ }
+        window.dispatchEvent(new CustomEvent('panic:back'));
+      } else if (stack.current.length > 0) {
+        audio.play('ui-back');
+        setScr(stack.current.pop() ?? 'menu');
+      }
+    };
+    window.addEventListener('popstate', onPop);
+
+    const onOrient = () => {
+      const p = isPortraitPhone();
+      setPortraitWarn(p);
+      if (!p) setPortraitDismissed(false);
+    };
+    window.addEventListener('resize', onOrient);
+    window.addEventListener('orientationchange', onOrient);
+
+    return () => {
+      clearTimeout(toastTimer);
+      window.removeEventListener('popstate', onPop);
+      window.removeEventListener('resize', onOrient);
+      window.removeEventListener('orientationchange', onOrient);
+      capHandle?.remove?.();
+    };
+  }, []);
 
   // global settings -> DOM / audio / input
   useEffect(() => {
@@ -74,6 +168,17 @@ export function App() {
   return (
     <div className="app">
       {offline && !offlineSeen && scr !== 'game' ? <ErrorScreen offline message="" onRetry={() => setOfflineSeen(true)} /> : view}
+      {portraitWarn && !portraitDismissed && scr === 'game' && (
+        <div className="rotateHint" role="dialog" aria-label="Rotate device">
+          <div className="panel stack center">
+            <div className="rotateIcon" aria-hidden="true">📱↻</div>
+            <h3>ROTATE FOR LANDSCAPE</h3>
+            <p className="muted">PANIC ROOM plays best in landscape mode for full 3D vision and dual-thumb controls.</p>
+            <button type="button" className="btn ghost" onClick={() => setPortraitDismissed(true)}>CONTINUE ANYWAY</button>
+          </div>
+        </div>
+      )}
+      {toast && <div className="toast" role="status">{toast}</div>}
     </div>
   );
 }

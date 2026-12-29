@@ -1,4 +1,4 @@
-import { useWallet, fmtMs, MAX_TOKENS } from '../../systems/wallet/wallet';
+import { useWallet, fmtMs, MAX_TOKENS, claimDailyBonus, DAILY_BONUS_TOKENS } from '../../systems/wallet/wallet';
 import { audio } from '../../game/audio/audio';
 
 export function Btn({ children, onClick, kind = '', disabled = false, sub, style }: { children?: any; onClick?: () => void; kind?: string; disabled?: boolean; sub?: string; style?: any }) {
@@ -124,7 +124,7 @@ export function Runner({ body, accent, size = 96 }: { body: string; accent: stri
   );
 }
 
-/** Play tokens: pips + countdown to the next token. */
+/** Play tokens: pips + countdown to the next token + free daily refill when eligible. */
 export function TokenBar() {
   const w = useWallet();
   return (
@@ -132,6 +132,47 @@ export function TokenBar() {
       <span>⚡ <b>{w.tokens}</b>/{MAX_TOKENS}</span>
       <span className="pips">{Array.from({ length: MAX_TOKENS }, (_, i) => <i key={i} className={i < w.tokens ? 'on' : ''} />)}</span>
       <small className="muted">{w.full ? 'FULL' : `+1 in ${fmtMs(w.msToNext)}`}</small>
+      {w.dailyReady && (
+        <button
+          type="button"
+          className="dailyBtn"
+          onClick={() => { if (claimDailyBonus()) audio.play('ui-unlock'); }}
+        >
+          +{DAILY_BONUS_TOKENS} FREE
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** Native-feeling in-game confirmation dialog (replaces browser window.confirm() for Android fullscreen). */
+export function ConfirmModal({
+  title,
+  message,
+  confirmLabel = 'CONFIRM',
+  cancelLabel = 'CANCEL',
+  danger = false,
+  onConfirm,
+  onCancel,
+}: {
+  title: string;
+  message: string;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  danger?: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <div className="overlay" role="dialog" aria-modal="true" aria-label={title}>
+      <div className="panel stack center">
+        <h3>{title}</h3>
+        <p className="muted">{message}</p>
+        <div className="two">
+          <Btn kind="ghost" onClick={onCancel}>{cancelLabel}</Btn>
+          <Btn kind={danger ? 'danger' : 'primary'} onClick={onConfirm}>{confirmLabel}</Btn>
+        </div>
+      </div>
     </div>
   );
 }

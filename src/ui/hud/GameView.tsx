@@ -5,7 +5,7 @@ import { bestStartYaw, createSim, step, TENSION_NAMES, type Sim } from '../../ga
 import { input } from '../../game/input/input';
 import { WORLDS, getLevel, getWorld, nextLevelId } from '../../game/levels';
 import { getTheme } from '../../game/levels/themes';
-import { spendToken, useWallet, fmtMs, RESPAWNS_PER_TOKEN, MAX_TOKENS } from '../../systems/wallet/wallet';
+import { spendToken, useWallet, fmtMs, RESPAWNS_PER_TOKEN, MAX_TOKENS, claimDailyBonus, refillTokens, DAILY_BONUS_TOKENS } from '../../systems/wallet/wallet';
 import { IsoRenderer, type Focus } from '../../game/render/iso';
 import { GhostRecorder, decodeGhost, ghostAt, type GhostPose } from '../../game/engine/ghost';
 import { Renderer3D, webglSupported } from '../../game/render/gl/renderer3d';
@@ -155,8 +155,23 @@ export function GameView({ levelId, onExit, onLevel }: { key?: string; levelId: 
     wrap.addEventListener('pointerdown', onDown); window.addEventListener('pointermove', onMove); window.addEventListener('pointerup', onUp);
     fit(); const ro = new ResizeObserver(fit); ro.observe(wrap);
     let lastRes = settingsRef.current.resScale;
-    const onVis = () => { if (document.hidden && !over && !outLivesRef.current && !blockedRef.current) setPause(true); };
+    let wakeLock: any = null;
+    const reqWake = () => { try { (navigator as any).wakeLock?.request?.('screen').then((w: any) => { wakeLock = w; }).catch(() => {}); } catch { /* unsupported */ } };
+    reqWake();
+    const onVis = () => {
+      if (document.hidden) {
+        if (!over && !outLivesRef.current && !blockedRef.current) setPause(true);
+      } else {
+        reqWake();
+      }
+    };
     document.addEventListener('visibilitychange', onVis);
+    const onBackEvt = () => {
+      if (over || outLivesRef.current || blockedRef.current) { onExit(); return; }
+      if (showSettingsRef.current) { setSettingsOpen(false); return; }
+      setPause(!pausedRef.current);
+    };
+    window.addEventListener('panic:back', onBackEvt);
     const onBlur = () => input.clear(); addEventListener('blur', onBlur);
 
     const subtitle = (t: string) => { const id = ++subId; setSubs((s: any[]) => [...s.slice(-2), { id, t }]); setTimeout(() => setSubs((s: any[]) => s.filter((x) => x.id !== id)), 1800); };
@@ -203,6 +218,9 @@ export function GameView({ levelId, onExit, onLevel }: { key?: string; levelId: 
             ach.forEach((id: string) => { d.achievements[id] = Date.now(); });
           });
           const rpAfter = rankInfo(rankPoints(getSave())).name;
+          const nextId = nextLevelId(level.id);
+          const nextLvl = nextId ? getLevel(nextId) : null;
+          if (!nextLvl || nextLvl.world !== level.world) refillTokens();
           setTimeout(() => { setDone({ res, newBest, ach, promoted: rpAfter !== rpBefore ? rpAfter : null }); audio.play(ach.length ? 'ui-achieve' : 'ui-unlock'); if (rpAfter !== rpBefore) setTimeout(() => audio.play('ui-rank'), 500); }, 1100);
         }
       }
@@ -269,7 +287,7 @@ export function GameView({ levelId, onExit, onLevel }: { key?: string; levelId: 
     };
     raf = requestAnimationFrame(frame);
     (window as any).__panic = { sim, input, r3, get paused() { return pausedRef.current; } }; // test hook (read-only use)
-    return () => { cancelAnimationFrame(raf); ro.disconnect(); document.removeEventListener('visibilitychange', onVis); removeEventListener('blur', onBlur); input.detach(); input.onPause = null; input.onRestart = null; input.onCamera = null; input.onMap = null; input.camMode = 'classic'; wrap.removeEventListener('pointerdown', onDown); removeEventListener('pointermove', onMove); removeEventListener('pointerup', onUp); document.pointerLockElement && document.exitPointerLock?.(); clearTimeout(bannerTimer); audio.stopBed(); };
+    return () => { cancelAnimationFrame(raf); ro.disconnect(); document.removeEventListener('visibilitychange', onVis); window.removeEventListener('panic:back', onBackEvt); removeEventListener('blur', onBlur); wakeLock?.release?.().catch?.(() => {}); input.detach(); input.onPause = null; input.onRestart = null; input.onCamera = null; input.onMap = null; input.camMode = 'classic'; wrap.removeEventListener('pointerdown', onDown); removeEventListener('pointermove', onMove); removeEventListener('pointerup', onUp); document.pointerLockElement && document.exitPointerLock?.(); clearTimeout(bannerTimer); audio.stopBed(); };
   }, [levelId, runKey]);
 
   useEffect(() => { input.joySens = save.settings.joySens; input.moveMode = save.settings.moveMode; audio.configure(save.settings); }, [save.settings]);
@@ -309,7 +327,7 @@ export function GameView({ levelId, onExit, onLevel }: { key?: string; levelId: 
         <button className="pauseBtn" aria-label="Pause" title="Pause (Esc / P)" disabled={modalLocked} onClick={() => { audio.play('ui-click'); setPause(true); }}>❚❚</button>
       </div>
       <div className="tension" aria-label={`tension ${tName}`}>{[0, 1, 2, 3, 4].map((i) => <i key={i} className={i <= hud.tension && hud.tension > 0 ? `on l${i}` : ''} />)}</div>
-      {S.minimap && !blocked && !done && <Minimap simRef={simRef} ghostRef={ghostRef} yawRef={yawRef} horror={!!level.horror && S.horrorLevels > 0} accent={world.palette.accent} />}
+      {S.minimap && !blocked && !done && <Minimap simRef={simRef} ghostRef={ghostRef} yawRef={yawRef} horror={!!level.horror && S.horrorLevels > 0} accent={world.palette.accent} touch={touch} onToggle={() => input.onMap?.()} />}
       {hud.panic >= 0 && <div className={`timer ${hud.panic < 8 ? 'low' : ''}`} role="timer"><small>ESCAPE IN</small><b>{hud.panic.toFixed(1)}</b></div>}
       {hud.revWarn && <div className="warnTag">⚠ CONTROLS ABOUT TO REVERSE</div>}
       {hud.rev && <div className="warnTag rev">⇄ CONTROLS REVERSED</div>}
@@ -323,10 +341,18 @@ export function GameView({ levelId, onExit, onLevel }: { key?: string; levelId: 
         <div className="intro" onClick={() => setIntro(false)}>
           <small>{world.name.toUpperCase()} · LEVEL {level.index}</small><h3>{level.name}</h3><p>{level.intro}</p><p className="obj">▸ {level.objective}</p>
           {level.horror && S.horrorLevels > 0 && <p className="warnH">⚠ HORROR LEVEL — forced darkness, sudden sounds and blackouts. Cosmetic only: the traps stay fair. Soften it in Settings → Horror levels.</p>}
-          {level.tutorial && <p className="keys">{touch ? 'Left stick: move · JUMP button: jump · ❚❚: pause' : 'WASD / Arrows: move · Space: jump · Enter/E: interact · C: camera · M: map · Mouse drag / Q·X: look · Esc: pause'}</p>}
+          {level.tutorial && <p className="keys">{touch ? 'Left stick: move · Drag right: look · JUMP / USE · ⌖ recenter · MAP · ❚❚ pause' : 'WASD / Arrows: move · Space: jump · Enter/E: interact · C: camera · M: map · Mouse drag / Q·X: look · Esc: pause'}</p>}
           <p className="go">Move to begin — the timer starts when you do.</p>
         </div>)}
-      {touch && !paused && !done && !outLives && !blocked && <TouchControls s={S} canInteract={!!hud.prompt} />}
+      {touch && !paused && !done && !outLives && !blocked && (
+        <TouchControls
+          s={S}
+          canInteract={!!hud.prompt}
+          canRecenter={S.camera === 'third' || S.camera === 'first' || S.camera === 'visitor'}
+          onRecenter={() => { const s = simRef.current; if (s) { input.recenter(s.player.face); audio.play('ui-click'); } }}
+          onToggleMap={() => input.onMap?.()}
+        />
+      )}
       {paused && !showSettings && (
         <div className="overlay" role="dialog" aria-label="Paused"><div className="panel stack">
           <h2 className="center">PAUSED</h2>
@@ -338,7 +364,10 @@ export function GameView({ levelId, onExit, onLevel }: { key?: string; levelId: 
           </div>
           <Btn kind="primary" onClick={() => setPause(false)}>RESUME</Btn>
           <Btn disabled={wal.tokens < 1} onClick={() => { setPause(false); setRunKey((k: number) => k + 1); }} sub={wal.tokens < 1 ? `next token in ${fmtMs(wal.msToNext)}` : 'costs 1 ⚡ token'}>RESTART LEVEL</Btn>
-          <Btn onClick={() => setSettingsOpen(true)}>SETTINGS</Btn>
+          <div className="two">
+            <Btn onClick={() => setSettingsOpen(true)}>SETTINGS</Btn>
+            <Btn onClick={() => updateSave((d) => { d.settings.mute = !d.settings.mute; })}>{S.mute ? '🔇 MUTED' : '🔊 SOUND'}</Btn>
+          </div>
           <Btn kind="ghost" onClick={onExit}>QUIT TO LEVELS</Btn>
         </div></div>)}
       {blocked && (
@@ -347,7 +376,8 @@ export function GameView({ levelId, onExit, onLevel }: { key?: string; levelId: 
           <p>Every level run costs 1 ⚡ token. You get one back every 2 minutes (up to {MAX_TOKENS}).</p>
           <div className="bigTok">⚡ {wal.tokens}/{MAX_TOKENS}</div>
           <p className="muted">Next token in <b>{fmtMs(wal.msToNext)}</b> · full in {fmtMs(wal.msToFull)}</p>
-          <Btn kind="primary" disabled={wal.tokens < 1} onClick={() => setRunKey((k: number) => k + 1)}>START LEVEL</Btn>
+          {wal.dailyReady && <Btn kind="primary" onClick={() => { if (claimDailyBonus()) audio.play('ui-unlock'); }}>CLAIM +{DAILY_BONUS_TOKENS} FREE DAILY TOKENS</Btn>}
+          <Btn kind={wal.dailyReady ? '' : 'primary'} disabled={wal.tokens < 1} onClick={() => setRunKey((k: number) => k + 1)}>START LEVEL</Btn>
           <Btn kind="ghost" onClick={onExit}>BACK TO LEVELS</Btn>
         </div></div>)}
       {outLives && (
@@ -356,6 +386,7 @@ export function GameView({ levelId, onExit, onLevel }: { key?: string; levelId: 
           <p>You used all {RESPAWNS_PER_TOKEN} respawns on this token. Burn 1 ⚡ token for {RESPAWNS_PER_TOKEN} more and keep going — or give up.</p>
           <div className="bigTok">⚡ {wal.tokens}/{MAX_TOKENS}</div>
           {wal.tokens < 1 && <p className="muted">Next token in <b>{fmtMs(wal.msToNext)}</b></p>}
+          {wal.tokens < 1 && wal.dailyReady && <Btn kind="primary" onClick={() => { if (claimDailyBonus()) audio.play('ui-unlock'); }}>CLAIM +{DAILY_BONUS_TOKENS} FREE DAILY TOKENS</Btn>}
           <Btn kind="primary" disabled={wal.tokens < 1} onClick={() => burnRef.current()} sub={`+${RESPAWNS_PER_TOKEN} respawns`}>BURN 1 TOKEN</Btn>
           <Btn kind="ghost" onClick={onExit}>GIVE UP</Btn>
         </div></div>)}
@@ -368,7 +399,7 @@ export function GameView({ levelId, onExit, onLevel }: { key?: string; levelId: 
           {done.newBest && <p className="good">NEW PERSONAL BEST</p>}
           {done.promoted && <p className="good">RANK UP → {done.promoted}</p>}
           {done.ach.map((id: string) => <p key={id} className="good">🏆 {ACHIEVEMENTS.find((a) => a.id === id)?.name}</p>)}
-          {worldDone && <p>{world.name} complete! Reward: {world.reward}. {allDone ? 'You conquered all 11 worlds of PANIC ROOM!' : 'Next world awaits.'}</p>}
+          {worldDone && <p>{world.name} complete! Tokens refilled to {MAX_TOKENS}/{MAX_TOKENS} · Reward: {world.reward}. {allDone ? 'You conquered all 11 worlds of PANIC ROOM!' : 'Next world awaits.'}</p>}
           {nxt && <Btn kind="primary" disabled={wal.tokens < 1} onClick={() => onLevel(nxt)} sub={wal.tokens < 1 ? `next token in ${fmtMs(wal.msToNext)}` : 'costs 1 ⚡ token'}>NEXT LEVEL</Btn>}
           <Btn kind={nxt ? '' : 'primary'} disabled={wal.tokens < 1} onClick={() => setRunKey((k: number) => k + 1)} sub={wal.tokens < 1 ? `next token in ${fmtMs(wal.msToNext)}` : 'costs 1 ⚡ token'}>REPLAY</Btn>
           <Btn kind="ghost" onClick={onExit}>LEVEL SELECT</Btn>

@@ -1,0 +1,11 @@
+{
+  "appId": "com.pradeep.panicroom",
+  "appName": "PANIC ROOM",
+  "webDir": "dist",
+  "backgroundColor": "#05070c",
+  "android": {
+    "backgroundColor": "#05070c",
+    "allowMixedContent": false,
+    "webContentsDebuggingEnabled": false
+  }
+}

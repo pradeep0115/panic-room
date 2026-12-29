@@ -3,11 +3,12 @@ import { useState } from 'react';
 import { audio } from '../../game/audio/audio';
 import { hapticsSupported, vibrate } from '../../game/audio/haptics';
 import { presetFor, resetSave, updateSave, useSave, type Settings as S } from '../../systems/save/save';
-import { Row, Screen, Seg, Slider, Toggle, Btn } from '../components/ui';
+import { Row, Screen, Seg, Slider, Toggle, Btn, ConfirmModal } from '../components/ui';
 
 export function SettingsView({ back, inGame }: { back: () => void; inGame?: boolean }) {
   const save = useSave(); const s = save.settings;
   const [tab, setTab] = useState('gfx');
+  const [confirmReset, setConfirmReset] = useState(false);
   const set = (p: Partial<S>) => updateSave((d) => { Object.assign(d.settings, p); });
   const fsOk = typeof document !== 'undefined' && !!document.documentElement.requestFullscreen;
   const tabs = [['gfx', 'GRAPHICS'], ['aud', 'AUDIO'], ['ctl', 'CONTROLS'], ['acc', 'ACCESSIBILITY'], ['dat', 'DATA']];
@@ -58,9 +59,19 @@ export function SettingsView({ back, inGame }: { back: () => void; inGame?: bool
         {tab === 'dat' && (<>
           <p className="muted">Guest ID: <code>{save.guestId}</code> (random, stays on this device)</p>
           {inGame ? <p className="muted">Data options are available from the main menu.</p> : (
-            <Row label="Reset all progress" hint="Deletes levels, achievements, profile and settings"><Btn kind="danger" onClick={() => { if (confirm('Delete ALL local progress? This cannot be undone.')) { resetSave(); audio.play('ui-back'); } }}>RESET</Btn></Row>)}
+            <Row label="Reset all progress" hint="Deletes levels, achievements, profile and settings"><Btn kind="danger" onClick={() => setConfirmReset(true)}>RESET</Btn></Row>)}
         </>)}
       </div>
+      {confirmReset && (
+        <ConfirmModal
+          title="RESET ALL PROGRESS?"
+          message="This permanently deletes your cleared levels, personal bests, achievements, profile, and settings on this device."
+          confirmLabel="DELETE ALL"
+          danger
+          onCancel={() => setConfirmReset(false)}
+          onConfirm={() => { setConfirmReset(false); resetSave(); audio.play('ui-back'); }}
+        />
+      )}
     </Screen>
   );
 }

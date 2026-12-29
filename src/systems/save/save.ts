@@ -65,6 +65,8 @@ export interface SaveData {
   settings: Settings;
   /** play tokens: 1 per level run, regenerates 1 per 2 minutes up to 10 (local only) */
   wallet: { tokens: number; at: number };
+  /** timestamp of last claimed daily token bonus (0 if never claimed) */
+  dailyBonusAt: number;
 }
 
 export function defaultSettings(q: Quality = 'medium'): Settings {
@@ -115,6 +117,7 @@ export function freshSave(): SaveData {
     stats: { totalDeaths: 0, totalClears: 0, longestSurvival: 0, panicClears: 0 },
     settings: defaultSettings(detectQuality()),
     wallet: { tokens: 10, at: Date.now() },
+    dailyBonusAt: 0,
   };
 }
 
@@ -148,6 +151,7 @@ export function normalize(raw: unknown): SaveData {
     }
   }
   if (r.wallet && typeof r.wallet === 'object') out.wallet = { tokens: Math.floor(num(r.wallet.tokens, 10, 0, 10)), at: Math.min(Date.now(), num(r.wallet.at, Date.now(), 0, 1e15)) };
+  out.dailyBonusAt = Math.min(Date.now(), Math.floor(num(r.dailyBonusAt, 0, 0, 1e15)));
   if (r.achievements && typeof r.achievements === 'object') for (const [k, v] of Object.entries<any>(r.achievements)) if (typeof v === 'number') out.achievements[k] = v;
   if (r.stats && typeof r.stats === 'object') {
     out.stats = {

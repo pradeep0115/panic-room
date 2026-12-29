@@ -308,5 +308,18 @@ console.log('Regressions & new systems');
   ok(rankInfo(2600).name === 'Legend' && rankInfo(5100).name === 'Apex', 'endgame ranks scale up to 100-level campaign');
 }
 
+import { canClaimDaily, DAILY_BONUS_MS } from '../src/systems/wallet/wallet';
+import { LEGAL_BANNER, PRIVACY, TERMS } from '../src/config/legal';
+console.log('Play Store readiness & daily bonus');
+{
+  const T0 = 1_700_000_000_000;
+  ok(canClaimDaily(0, T0), 'fresh save can claim daily bonus');
+  ok(!canClaimDaily(T0, T0 + DAILY_BONUS_MS - 1000), 'cannot re-claim daily bonus before 24h');
+  ok(canClaimDaily(T0, T0 + DAILY_BONUS_MS), 'can claim daily bonus after 24h');
+  ok(!canClaimDaily(T0 + 5000, T0), 'clock moved backwards cannot exploit daily bonus');
+  const allLegal = [LEGAL_BANNER, ...PRIVACY.flatMap((s) => [s.h, ...s.p]), ...TERMS.flatMap((s) => [s.h, ...s.p])].join(' ');
+  ok(!allLegal.includes('DRAFT') && !allLegal.includes('NOT YET SET') && !allLegal.includes('[PUBLISHER'), 'legal policies contain zero DRAFT or placeholder brackets');
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

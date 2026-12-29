@@ -4,7 +4,7 @@ import { RANKS, rankInfo, rankPoints, totalCleared, totalScore } from '../../sys
 import { ACHIEVEMENTS, SKINS } from '../../systems/achievements/achievements';
 import { resetSave, updateSave, useSave } from '../../systems/save/save';
 import { LEGAL_BANNER, PRIVACY, TERMS, type Section } from '../../config/legal';
-import { Btn, Runner, Screen, Stars, fmtTime } from '../components/ui';
+import { Btn, ConfirmModal, Runner, Screen, Stars, fmtTime } from '../components/ui';
 import { ProfileForm } from './Boot';
 
 export function Ranks({ back }: { back: () => void }) {
@@ -111,13 +111,25 @@ export function Legal({ kind, back }: { kind: 'privacy' | 'terms'; back: () => v
 }
 
 export function ErrorScreen({ message, onRetry, offline }: { message: string; onRetry: () => void; offline?: boolean }) {
+  const [confirmReset, setConfirmReset] = useState(false);
   return (
     <div className="screen"><header className="bar"><span /><h2>{offline ? 'OFFLINE' : 'SOMETHING BROKE'}</h2><span /></header>
-      <div className="body"><div className="panel center">
+      <div className="body"><div className="panel center stack">
         <p>{offline ? 'No connection. PANIC ROOM plays fully offline — your progress is safe on this device.' : message}</p>
         <Btn kind="primary" onClick={onRetry}>{offline ? 'CONTINUE OFFLINE' : 'RELOAD GAME'}</Btn>
-        {!offline && <Btn kind="ghost" onClick={() => { if (confirm('Erase local progress and start fresh?')) { resetSave(); onRetry(); } }}>RESET SAVE DATA</Btn>}
-      </div></div></div>
+        {!offline && <Btn kind="ghost" onClick={() => setConfirmReset(true)}>RESET SAVE DATA</Btn>}
+      </div></div>
+      {confirmReset && (
+        <ConfirmModal
+          title="ERASE LOCAL PROGRESS?"
+          message="This clears your local save data and starts fresh."
+          confirmLabel="ERASE & RELOAD"
+          danger
+          onCancel={() => setConfirmReset(false)}
+          onConfirm={() => { setConfirmReset(false); resetSave(); onRetry(); }}
+        />
+      )}
+    </div>
   );
 }
 
