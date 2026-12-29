@@ -1,8 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { WORLDS, ALL_LEVELS, getLevel } from '../../game/levels';
+import { dailyChallengeFor } from '../../game/modes/modes';
 import { isUnlocked, isWorldUnlocked, rankInfo, rankPoints, totalCleared } from '../../systems/rankings/rankings';
 import { useSave } from '../../systems/save/save';
 import { SKINS } from '../../systems/achievements/achievements';
+import { SHOP_SKINS } from '../../systems/shop/shop';
+import { claimMission, missionsForDate, todayKey } from '../../systems/missions/missions';
+import { audio } from '../../game/audio/audio';
 import { Btn, Runner, Screen, Stars, TokenBar, fmtTime } from '../components/ui';
 import { AVATARS } from './Boot';
 
@@ -160,12 +164,20 @@ export function continueTarget(save: ReturnType<typeof useSave>): string {
   return (next ?? ALL_LEVELS[ALL_LEVELS.length - 1]).id;
 }
 
-export function Menu({ nav, play }: { nav: (s: string) => void; play: (id: string) => void }) {
+export function Menu({ nav, play, playDaily, playEndless }: { nav: (s: string) => void; play: (id: string) => void; playDaily?: () => void; playEndless?: () => void }) {
   const save = useSave();
   const rp = rankPoints(save); const r = rankInfo(rp);
-  const skin = SKINS.find((k) => k.id === save.character) ?? SKINS[0];
+  const allSkins = [...SKINS, ...SHOP_SKINS];
+  const skin = allSkins.find((k) => k.id === save.character) ?? SKINS[0];
   const cont = continueTarget(save);
   const started = totalCleared(save) > 0;
+  const daily = dailyChallengeFor();
+  const today = todayKey();
+  const dailyDone = save.lastDailyDate === today;
+  const missions = missionsForDate(today);
+  const mProg = save.missions.date === today ? save.missions.progress : {};
+  const mClaim = save.missions.date === today ? save.missions.claimed : {};
+
   return (
     <div className="menu">
       <Backdrop reduced={save.settings.reducedFlash} />
@@ -175,23 +187,48 @@ export function Menu({ nav, play }: { nav: (s: string) => void; play: (id: strin
           <div className="playerCard">
             <div className="av big" style={{ background: AVATARS[save.avatar] }}>{save.nickname.slice(0, 1).toUpperCase()}</div>
             <div className="pc">
-              <b>{save.nickname}</b>
-              <span className="rank">{r.name} · {rp} RP</span>
+              <b>{save.nickname} <span className="coinPill">◈ {save.coins}</span></b>
+              <span className="rank">{r.name} · {rp} RP{save.dailyStreak > 0 ? ` · 🔥 ${save.dailyStreak}d` : ''}</span>
               <div className="meter"><i style={{ width: `${r.next ? ((rp - r.floor) / (r.ceil - r.floor)) * 100 : 100}%` }} /></div>
-              <small>{totalCleared(save)}/{ALL_LEVELS.length} levels · best run {fmtTime(save.stats.longestSurvival || null)} · {skin.name}</small>
+              <small>{totalCleared(save)}/{ALL_LEVELS.length} levels · best {fmtTime(save.stats.longestSurvival || null)} · ∞ {save.endlessBestRooms} rooms</small>
             </div>
             <Runner body={skin.body} accent={skin.accent} size={56} />
           </div>
-          <div style={{ marginTop: 10 }}><TokenBar /></div>
+          <div><TokenBar /></div>
+          <div className="missionsCard">
+            <div className="mHead"><b>DAILY MISSIONS</b><small className="muted">Earn ◈ Coins for Armory</small></div>
+            {missions.map((m) => {
+              const cur = Math.min(m.target, mProg[m.id] ?? 0);
+              const claimed = !!mClaim[m.id];
+              const ready = cur >= m.target && !claimed;
+              return (
+                <div key={m.id} className="mRow">
+                  <div className="mInfo">
+                    <span>{m.title}</span>
+                    <small className="muted">{cur}/{m.target}</small>
+                  </div>
+                  {claimed ? (
+                    <span className="mDone">✓ CLAIMED</span>
+                  ) : ready ? (
+                    <button type="button" className="dailyBtn" onClick={() => { if (claimMission(m.id) > 0) audio.play('ui-achieve'); }}>+{m.reward} ◈</button>
+                  ) : (
+                    <span className="mRew">+{m.reward} ◈</span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         </section>
         <nav className="menuBtns" aria-label="main menu">
           <Btn kind="primary" sub={started ? getLevel(cont)?.name : 'Begin'} onClick={() => play(cont)}>CONTINUE</Btn>
+          <Btn kind="arcade" sub={dailyDone ? `Cleared · 🔥 ${save.dailyStreak}d` : `${daily.modifierName} · Free`} onClick={() => playDaily?.()}>🔥 DAILY CHALLENGE</Btn>
+          <Btn kind="arcade" sub={`1 Life · Best ${save.endlessBestRooms} rooms`} onClick={() => playEndless?.()}>∞ ENDLESS</Btn>
           <Btn onClick={() => play(ALL_LEVELS[0].id)}>PLAY</Btn>
           <Btn onClick={() => nav('worlds')}>WORLDS</Btn>
           <Btn onClick={() => nav('levels')}>LEVEL SELECT</Btn>
           <Btn onClick={() => nav('ranks')}>RANKS</Btn>
           <Btn onClick={() => nav('ach')}>ACHIEVEMENTS</Btn>
-          <Btn onClick={() => nav('char')}>CHARACTER</Btn>
+          <Btn onClick={() => nav('char')}>CHARACTER &amp; ARMORY</Btn>
           <Btn onClick={() => nav('settings')}>SETTINGS</Btn>
           <Btn onClick={() => nav('about')}>ABOUT</Btn>
         </nav>

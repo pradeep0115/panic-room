@@ -26,6 +26,7 @@ export interface Settings {
   avatar: 'male' | 'female';
   ghost: boolean; // show the best-run ghost
   minimap: boolean; // show tactical fog-of-war minimap
+  onlineSync: boolean; // submit anonymous scores to Global Leaderboards when online
   horrorLevels: 0 | 1 | 2; // how hard special HORROR levels hit: 0 off (play like normal), 1 mild, 2 full
   theme: string; // colour theme id ('auto' = per-world palette)
   autoQuality: boolean; // step graphics down automatically if the frame rate can't be held
@@ -67,13 +68,30 @@ export interface SaveData {
   wallet: { tokens: number; at: number };
   /** timestamp of last claimed daily token bonus (0 if never claimed) */
   dailyBonusAt: number;
+  /** coins earned via shards, level clears, missions & combos (cosmetic armory only) */
+  coins: number;
+  /** equipped footstep/dash trail id */
+  trail: string;
+  /** equipped flashlight beam color id */
+  beam: string;
+  /** purchased cosmetic keys: 'skin:frost', 'trail:cyan', 'beam:cyan', etc. */
+  ownedCosmetics: string[];
+  /** rotating daily missions state */
+  missions: { date: string; progress: Record<string, number>; claimed: Record<string, boolean> };
+  /** Daily Challenge streak & Endless Survival bests */
+  dailyStreak: number;
+  lastDailyDate: string;
+  endlessBestRooms: number;
+  endlessBestScore: number;
+  /** optional anonymous 8-char cloud sync recovery code */
+  syncCode: string;
 }
 
 export function defaultSettings(q: Quality = 'medium'): Settings {
   return {
     quality: q, shadows: q !== 'low', effects: q === 'low' ? 0 : q === 'medium' ? 1 : 2, resScale: q === 'low' ? 0.75 : 1, fps: 60,
     master: 0.8, music: 0.6, sfx: 0.9, ambient: 0.7, mute: false,
-    joySens: 1, layout: 'right', moveMode: 'screen', camera: 'third', horror: 1, avatar: 'male', ghost: true, minimap: true, theme: 'auto', horrorLevels: 2, autoQuality: true, btnSize: 1, camSens: 1,
+    joySens: 1, layout: 'right', moveMode: 'screen', camera: 'third', horror: 1, avatar: 'male', ghost: true, minimap: true, onlineSync: true, theme: 'auto', horrorLevels: 2, autoQuality: true, btnSize: 1, camSens: 1,
     reducedShake: false, reducedFlash: false, subtitles: true, haptics: true, hapticIntensity: 1, colorblind: false, textSize: 1, language: 'en',
   };
 }
@@ -118,6 +136,16 @@ export function freshSave(): SaveData {
     settings: defaultSettings(detectQuality()),
     wallet: { tokens: 10, at: Date.now() },
     dailyBonusAt: 0,
+    coins: 0,
+    trail: 'none',
+    beam: 'warm',
+    ownedCosmetics: [],
+    missions: { date: '', progress: {}, claimed: {} },
+    dailyStreak: 0,
+    lastDailyDate: '',
+    endlessBestRooms: 0,
+    endlessBestScore: 0,
+    syncCode: '',
   };
 }
 
@@ -152,6 +180,23 @@ export function normalize(raw: unknown): SaveData {
   }
   if (r.wallet && typeof r.wallet === 'object') out.wallet = { tokens: Math.floor(num(r.wallet.tokens, 10, 0, 10)), at: Math.min(Date.now(), num(r.wallet.at, Date.now(), 0, 1e15)) };
   out.dailyBonusAt = Math.min(Date.now(), Math.floor(num(r.dailyBonusAt, 0, 0, 1e15)));
+  out.coins = Math.floor(num(r.coins, 0, 0, 1e7));
+  out.trail = typeof r.trail === 'string' && r.trail.length < 24 ? r.trail : 'none';
+  out.beam = typeof r.beam === 'string' && r.beam.length < 24 ? r.beam : 'warm';
+  out.ownedCosmetics = Array.isArray(r.ownedCosmetics) ? r.ownedCosmetics.filter((x: unknown): x is string => typeof x === 'string' && x.length < 40).slice(0, 100) : [];
+  if (r.missions && typeof r.missions === 'object') {
+    const m = r.missions as Record<string, any>;
+    const prog: Record<string, number> = {};
+    const clm: Record<string, boolean> = {};
+    if (m.progress && typeof m.progress === 'object') for (const [k, v] of Object.entries(m.progress)) if (typeof v === 'number' && isFinite(v)) prog[k] = Math.max(0, Math.floor(v));
+    if (m.claimed && typeof m.claimed === 'object') for (const [k, v] of Object.entries(m.claimed)) if (v) clm[k] = true;
+    out.missions = { date: typeof m.date === 'string' ? m.date.slice(0, 16) : '', progress: prog, claimed: clm };
+  }
+  out.dailyStreak = Math.floor(num(r.dailyStreak, 0, 0, 9999));
+  out.lastDailyDate = typeof r.lastDailyDate === 'string' ? r.lastDailyDate.slice(0, 16) : '';
+  out.endlessBestRooms = Math.floor(num(r.endlessBestRooms, 0, 0, 9999));
+  out.endlessBestScore = Math.floor(num(r.endlessBestScore, 0, 0, 1e8));
+  out.syncCode = typeof r.syncCode === 'string' ? r.syncCode.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12) : '';
   if (r.achievements && typeof r.achievements === 'object') for (const [k, v] of Object.entries<any>(r.achievements)) if (typeof v === 'number') out.achievements[k] = v;
   if (r.stats && typeof r.stats === 'object') {
     out.stats = {
@@ -172,7 +217,7 @@ export function normalize(raw: unknown): SaveData {
     fps: s.fps === 30 ? 30 : 60,
     master: num(s.master, d.master, 0, 1), music: num(s.music, d.music, 0, 1), sfx: num(s.sfx, d.sfx, 0, 1), ambient: num(s.ambient, d.ambient, 0, 1),
     mute: !!s.mute,
-    joySens: num(s.joySens, 1, 0.6, 1.4), layout: s.layout === 'left' ? 'left' : 'right', moveMode: s.moveMode === 'grid' ? 'grid' : 'screen', autoQuality: s.autoQuality !== false, ghost: s.ghost !== false, minimap: s.minimap !== false, camera: (['classic', 'iso', 'third', 'first', 'visitor'] as const).find((m) => m === s.camera) ?? 'third', horror: s.horror === 0 ? 0 : s.horror === 2 ? 2 : 1, avatar: s.avatar === 'female' ? 'female' : 'male', horrorLevels: s.horrorLevels === 0 ? 0 : s.horrorLevels === 1 ? 1 : 2, theme: typeof s.theme === 'string' && THEME_IDS.includes(s.theme) ? s.theme : 'auto', btnSize: num(s.btnSize, 1, 0.8, 1.4), camSens: num(s.camSens, 1, 0.5, 1.5),
+    joySens: num(s.joySens, 1, 0.6, 1.4), layout: s.layout === 'left' ? 'left' : 'right', moveMode: s.moveMode === 'grid' ? 'grid' : 'screen', autoQuality: s.autoQuality !== false, ghost: s.ghost !== false, minimap: s.minimap !== false, onlineSync: s.onlineSync !== false, camera: (['classic', 'iso', 'third', 'first', 'visitor'] as const).find((m) => m === s.camera) ?? 'third', horror: s.horror === 0 ? 0 : s.horror === 2 ? 2 : 1, avatar: s.avatar === 'female' ? 'female' : 'male', horrorLevels: s.horrorLevels === 0 ? 0 : s.horrorLevels === 1 ? 1 : 2, theme: typeof s.theme === 'string' && THEME_IDS.includes(s.theme) ? s.theme : 'auto', btnSize: num(s.btnSize, 1, 0.8, 1.4), camSens: num(s.camSens, 1, 0.5, 1.5),
     reducedShake: !!s.reducedShake, reducedFlash: !!s.reducedFlash, subtitles: s.subtitles !== false, haptics: s.haptics !== false,
     hapticIntensity: num(s.hapticIntensity, 1, 0.4, 1), colorblind: !!s.colorblind, textSize: num(s.textSize, 1, 0.9, 1.4), language: 'en',
   };
@@ -221,6 +266,13 @@ export function updateSave(fn: (d: SaveData) => void) {
 
 export function resetSave() {
   data = freshSave();
+  version++;
+  persist();
+  listeners.forEach((l) => l());
+}
+
+export function replaceSave(next: SaveData) {
+  data = normalize(next);
   version++;
   persist();
   listeners.forEach((l) => l());

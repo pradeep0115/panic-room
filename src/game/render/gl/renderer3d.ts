@@ -15,7 +15,8 @@ import { newCam, updateCamera, type CamMode, type CamState } from './camera';
 export interface Focus { x: number; y: number; until: number }
 export interface DrawArgs {
   sim: Sim; world: WorldDef; settings: Settings; focus: Focus | null;
-  skin: { body: string; accent: string }; now: number; dt: number; mode: CamMode; sex: Sex; ghost?: { x: number; y: number; z: number; face: number; speed: number } | null;
+  skin: { body: string; accent: string }; beamCol?: [number, number, number];
+  now: number; dt: number; mode: CamMode; sex: Sex; ghost?: { x: number; y: number; z: number; face: number; speed: number } | null;
 }
 const noise = (n: number) => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
 const TCOL = ['#4fe0d0', '#ffe066', '#ffa133', '#ff4455', '#ff2a66'];
@@ -524,6 +525,53 @@ export class Renderer3D {
 
     const pl2: LightDef = { x: p.x, y: p.z + 0.85, z: p.y, r: 3.6 + (3 - horror) * 1.25, col: [tcol[0] * 0.65 + 0.22, tcol[1] * 0.65 + 0.22, tcol[2] * 0.65 + 0.22], mode: 0, kind: 'misc' };
 
+    // ---- sweeping security cameras (wall-mounted housing + volumetric amber/red sweep beam!)
+    for (const cam of sim.cams) {
+      const cy = 1.56;
+      const stC = new Stack();
+      stC.T(cam.x, cy, cam.y).RY(Math.PI / 2 - cam.yaw);
+      dyn.boxM(stC.m, 0.16, 0.14, 0.24, rgb('#1d2530'), MAT.metal);
+      const hot = cam.alert > 0.15;
+      const lCol: [number, number, number] = hot ? [1.9, 0.2, 0.25] : [1.35, 0.92, 0.22];
+      stC.push().T(0, -0.02, 0.13); dyn.cylM(stC.m, 0.042, 0.042, 0.04, 8, lCol, MAT.glow, 1.8); stC.pop();
+      const bx = cam.x + Math.cos(cam.yaw) * 3.8;
+      const bz = cam.y + Math.sin(cam.yaw) * 3.8;
+      if (S.effects >= 1) {
+        fxb.lightCone(cam.x, cy - 0.04, cam.y, bx, 0.04, bz, 0.05, 1.15, 12, hot ? [1.2, 0.16, 0.2] : [0.95, 0.7, 0.18], hot ? 0.12 : 0.065);
+      }
+      if (hot) lights.push({ x: bx * 0.5 + cam.x * 0.5, y: 0.9, z: bz * 0.5 + cam.y * 0.5, r: 3.4, col: [1.5, 0.2, 0.24], mode: 0, kind: 'misc' });
+    }
+
+    // ---- patrolling Stalker Hunter AI (menacing dark obsidian hunter + crimson volumetric scanner beam!)
+    if (sim.stalker) {
+      const st = sim.stalker;
+      const base = c0(Math.floor(st.x), Math.floor(st.y));
+      const chasing = st.state === 'chase';
+      const alerting = st.state === 'alert';
+      const stSpeed = chasing ? 3.8 : alerting ? 0 : 1.9;
+      drawHuman(dyn, {
+        x: st.x, y: st.y, z: base, face: st.yaw, sex: 'male',
+        body: '#090b10', accent: '#360a10', anim: st.anim, speed: stSpeed,
+        grounded: true, vz: 0, landT: 0, react: 'none', dying: 0, won: false, now,
+        tensionCol: chasing ? [2.2, 0.15, 0.2] : [1.4, 0.18, 0.22],
+      }, 2);
+      shb.shade(st.x, base + 0.015, st.y, 0.38, 0.65);
+      // Glowing crimson visor eyes + sweeping scanner cone
+      const vx = Math.cos(st.yaw), vz = Math.sin(st.yaw);
+      const ex = st.x + vx * 0.12, ez = st.y + vz * 0.12;
+      fxb.billboard(ex, base + 0.87, ez, chasing ? 0.13 : 0.09, rx, ry, rz, ux, uy, uz, [2.4, 0.14, 0.18], 1.5);
+      if (S.effects >= 1) {
+        const bx = ex + vx * (chasing ? 5.2 : 4.2), bz = ez + vz * (chasing ? 5.2 : 4.2);
+        fxb.lightCone(ex, base + 0.86, ez, bx, base + 0.14, bz, 0.07, chasing ? 1.35 : 1.05, 14, [1.6, 0.14, 0.18], chasing ? 0.13 : 0.085);
+      }
+      if (alerting || chasing) {
+        // Floating crimson alert diamond above hunter head
+        const alS = new Stack(); alS.T(st.x, base + 1.24 + Math.sin(now * 10) * 0.04, st.y).RY(now * 4);
+        dyn.crystalM(alS.m, 0.07, 0.13, 0.07, rgb('#ff2e44'), MAT.glow, 2.0);
+      }
+      lights.push({ x: st.x + vx * 0.5, y: base + 1.0, z: st.y + vz * 0.5, r: chasing ? 5.2 : 3.8, col: [1.6, 0.16, 0.2], mode: 0, kind: 'misc' });
+    }
+
     // ---- horror layer (purely cosmetic)
     const w = this.watcher;
     let flickerK = 1;
@@ -578,10 +626,11 @@ export class Renderer3D {
     const flOriginX = p.x + Math.cos(this.flYaw) * 0.18;
     const flOriginY = p.z + 0.68;
     const flOriginZ = p.y + Math.sin(this.flYaw) * 0.18;
+    const flRgb: [number, number, number] = a.beamCol ?? [2.1, 1.98, 1.72];
     if (horror > 0 && S.effects >= 1 && mode === 'third' && !dying) {
-      // Soft volumetric flashlight cone cutting through the dark
+      // Soft volumetric flashlight cone tinted by player's equipped Beam cosmetic!
       const bx = flOriginX + fdx * 4.5, by = flOriginY + fdy * 4.5, bz = flOriginZ + fdz * 4.5;
-      fxb.lightCone(flOriginX, flOriginY, flOriginZ, bx, by, bz, 0.06, 1.15, 16, [1.0, 0.95, 0.82], (horror === 2 ? 0.11 : 0.065) * flick2);
+      fxb.lightCone(flOriginX, flOriginY, flOriginZ, bx, by, bz, 0.06, 1.15, 16, [flRgb[0] * 0.5, flRgb[1] * 0.5, flRgb[2] * 0.5], (horror === 2 ? 0.11 : 0.065) * flick2);
     }
 
     // ---- upload dynamic buffers
@@ -636,7 +685,7 @@ export class Renderer3D {
     gl.uniform1f(U('uFogD'), fogD);
     gl.uniform4fv(U('uPL'), plPos); gl.uniform3fv(U('uPLC'), plCol); gl.uniform1i(U('uNPL'), sel.length);
     gl.uniform3f(U('uFlPos'), flOriginX, flOriginY, flOriginZ);
-    gl.uniform3f(U('uFlDir'), fdx, fdy, fdz); gl.uniform3f(U('uFlCol'), 2.1, 1.98, 1.72); gl.uniform1f(U('uFlCos'), Math.cos(0.48));
+    gl.uniform3f(U('uFlDir'), fdx, fdy, fdz); gl.uniform3f(U('uFlCol'), flRgb[0], flRgb[1], flRgb[2]); gl.uniform1f(U('uFlCos'), Math.cos(0.48));
     gl.uniform1f(U('uFlOn'), horror > 0 ? flick2 * (horror === 2 ? 1.2 : 0.88) : 0);
     gl.uniform1f(U('uTime'), now); gl.uniform3f(U('uPlayer'), p.x, p.z, p.y);
     const camFar = mode === 'iso' || mode === 'classic' ? 1.75 : mode === 'visitor' ? 2.2 : 1;
@@ -757,6 +806,26 @@ export class Renderer3D {
       const hb = Math.pow(Math.max(0, Math.sin(now * (tl === 3 ? 7 : 9))), 6) * 0.24;
       const eg = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.3, W / 2, H / 2, Math.max(W, H) * 0.75);
       eg.addColorStop(0, 'rgba(160,0,20,0)'); eg.addColorStop(1, `rgba(160,0,20,${hb})`); ctx.fillStyle = eg; ctx.fillRect(0, 0, W, H);
+    }
+    if (sim.player.dashT > 0 && !S.reducedFlash) {
+      // Crisp radial speed-lines around viewport edges during Tactical Dash!
+      const k = Math.min(1, sim.player.dashT / 0.17);
+      ctx.save();
+      ctx.strokeStyle = `rgba(120,245,235,${0.26 * k})`;
+      ctx.lineWidth = 2;
+      const cx = W / 2, cy = H / 2, r0 = Math.min(W, H) * 0.34, r1 = Math.max(W, H) * 0.65;
+      for (let i = 0; i < 16; i++) {
+        const ang = (i / 16) * Math.PI * 2 + now * 2.5;
+        ctx.beginPath(); ctx.moveTo(cx + Math.cos(ang) * r0, cy + Math.sin(ang) * r0);
+        ctx.lineTo(cx + Math.cos(ang) * r1, cy + Math.sin(ang) * r1); ctx.stroke();
+      }
+      ctx.restore();
+    }
+    if (sim.slowMo > 0 && !S.reducedFlash) {
+      const k = Math.min(1, sim.slowMo / 0.14) * 0.22;
+      const sg = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.36, W / 2, H / 2, Math.max(W, H) * 0.72);
+      sg.addColorStop(0, 'rgba(255,216,74,0)'); sg.addColorStop(1, `rgba(255,216,74,${k})`);
+      ctx.fillStyle = sg; ctx.fillRect(0, 0, W, H);
     }
     if (sim.panic.active) {
       const pulse = S.reducedFlash ? 0.1 : 0.06 + 0.07 * (0.5 + 0.5 * Math.sin(now * 7));

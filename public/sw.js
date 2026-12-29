@@ -1,5 +1,5 @@
 // Network-first with offline cache fallback. Bump VERSION on every release.
-const VERSION = 'panicroom-v4';
+const VERSION = 'panicroom-v5';
 const FILES = [
   './',
   'index.html',

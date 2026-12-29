@@ -321,5 +321,46 @@ console.log('Play Store readiness & daily bonus');
   ok(!allLegal.includes('DRAFT') && !allLegal.includes('NOT YET SET') && !allLegal.includes('[PUBLISHER'), 'legal policies contain zero DRAFT or placeholder brackets');
 }
 
+import { dailyChallengeFor, nextEndlessLevel } from '../src/game/modes/modes';
+import { missionsForDate } from '../src/systems/missions/missions';
+import { runCoins, TRAILS, BEAMS, SHOP_SKINS } from '../src/systems/shop/shop';
+console.log('Action mechanics, Stalker AI, Modes & Armory');
+{
+  // Tactical Dash burst + cooldown
+  const sd = createSim(L('w1-l1'));
+  step(sd, { mx: 1, my: 0, jump: false, interact: false, dash: true }, 1 / 60);
+  ok(sd.player.dashT > 0 && sd.player.dashCd > 1.0 && sd.player.dashesUsed === 1, 'tactical dash triggers speed burst and cooldown', `dashT=${sd.player.dashT} cd=${sd.player.dashCd}`);
+  ok(Math.hypot(sd.player.vx, sd.player.vy) > 8.8, 'dash speed exceeds 2x run speed');
+
+  // Near-Miss Adrenaline Combo + Slow-Mo hit-stop
+  const sl = createSim(L('w1-l2'));
+  sl.phase = 'playing';
+  const l0 = sl.lasers[0];
+  const off = Math.sin(l0.ang) * l0.def.range;
+  sl.player.x = l0.def.axis === 'x' ? l0.def.x + off + 0.48 : l0.def.x;
+  sl.player.y = l0.def.axis === 'y' ? l0.def.y + off + 0.48 : l0.def.y;
+  sl.player.vx = 3.5; sl.player.vy = 0;
+  step(sl, { mx: 1, my: 0, jump: false, interact: false }, 1 / 60);
+  ok(sl.combo >= 1 && sl.comboScore >= 120 && sl.slowMo > 0, 'skimming active laser triggers Near-Miss combo & slow-mo hit-stop', `combo=${sl.combo} slowMo=${sl.slowMo}`);
+
+  // Stalker Hunter AI & Sweeping Security Cameras
+  const sh = createSim(ALL_LEVELS.find((l) => l.id === 'w2-l2')!, { enableStalker: true, enableCams: true });
+  ok(sh.stalker !== null && sh.stalker.waypoints.length >= 2, 'horror level spawns patrolling Stalker hunter');
+  ok(sh.cams.length >= 1, `security cameras spawn along corridors (got ${sh.cams.length})`);
+  sh.phase = 'playing';
+  const sx0 = sh.stalker!.x, sy0 = sh.stalker!.y;
+  for (let i = 0; i < 30; i++) step(sh, IDLE, 1 / 60);
+  ok(Math.hypot(sh.stalker!.x - sx0, sh.stalker!.y - sy0) > 0.2, 'Stalker actively patrols waypoints');
+
+  // Daily Challenge & Endless Escalation & Missions & Armory
+  const d1 = dailyChallengeFor('2026-12-29'), d2 = dailyChallengeFor('2026-12-29');
+  ok(d1.level.id === d2.level.id && d1.modifierName === d2.modifierName, 'Daily Challenge is deterministic per UTC date');
+  const e0 = nextEndlessLevel(0, [], 42), e5 = nextEndlessLevel(5, [e0.level.id], 42);
+  ok(e5.speedScale > e0.speedScale && e5.level.id !== e0.level.id, 'Endless mode escalates trap speed and rotates rooms');
+  const ms = missionsForDate('2026-12-29');
+  ok(ms.length === 3 && new Set(ms.map((m) => m.kind)).size === 3, 'Daily Missions generate 3 distinct tasks');
+  ok(runCoins(3, 0, 2, 3, true) > runCoins(3, 0, 2, 3, false) && TRAILS.length === 6 && BEAMS.length === 6 && SHOP_SKINS.length === 5, 'Coin rewards and Armory catalog verified');
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

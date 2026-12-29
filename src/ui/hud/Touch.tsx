@@ -75,18 +75,20 @@ function Hold({ label, aria, className, size, onDown, onUp }: { label: string; a
 export function TouchControls({
   s,
   canInteract,
+  dashReady = true,
   canRecenter,
   onRecenter,
   onToggleMap,
 }: {
   s: Settings;
   canInteract: boolean;
+  dashReady?: boolean;
   canRecenter?: boolean;
   onRecenter?: () => void;
   onToggleMap?: () => void;
 }) {
   const joy = Math.round(142 * s.btnSize);
-  const b = Math.round(74 * s.btnSize);
+  const b = Math.round(70 * s.btnSize);
   const mini = Math.round(48 * s.btnSize);
   return (
     <div className={`touch ${s.layout === 'left' ? 'flip' : ''}`}>
@@ -97,7 +99,8 @@ export function TouchControls({
       </div>
       <div className="actions">
         {canInteract ? <Hold label="USE" className="use" size={b} onDown={() => input.queueInteract()} /> : null}
-        <Hold label="JUMP" className="jump" size={Math.round(b * 1.15)} onDown={() => { input.touchJump = true; input.queueJump(); }} onUp={() => { input.touchJump = false; }} />
+        <Hold label="DASH" className={`dash ${dashReady ? '' : 'cd'}`} size={b} onDown={() => input.queueDash()} />
+        <Hold label="JUMP" className="jump" size={Math.round(b * 1.18)} onDown={() => { input.touchJump = true; input.queueJump(); }} onUp={() => { input.touchJump = false; }} />
       </div>
     </div>
   );

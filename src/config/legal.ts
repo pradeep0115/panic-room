@@ -22,9 +22,16 @@ export const PRIVACY: Section[] = [
     ],
   },
   {
+    h: 'Optional Global Leaderboards & Cloud Sync Codes',
+    p: [
+      'When online and enabled (Settings → Data → Global Leaderboards), PANIC ROOM submits only your anonymous random guest ID, chosen display nickname, badge index, and gameplay scores/times to our Cloudflare D1 leaderboard database.',
+      'If you voluntarily use Cloud Save Sync, your local game save is stored under a randomly generated 8-character transfer code so you can restore progress across Web and Android. No email, password, or personal identity is ever collected or linked.',
+    ],
+  },
+  {
     h: 'Analytics, advertising, and third-party SDKs',
     p: [
-      'PANIC ROOM contains no third-party advertising SDKs, no tracking pixels, no behavioural analytics, and no telemetry. The Android app runs completely offline after installation.',
+      'PANIC ROOM contains no third-party advertising SDKs, no tracking pixels, no behavioural analytics, and no telemetry. All 100 campaign levels, Daily Challenges, and Endless Survival run completely offline.',
     ],
   },
   {

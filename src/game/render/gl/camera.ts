@@ -30,7 +30,8 @@ export function updateCamera(
   const lerp = (a: number, b: number, k: number) => a + (b - a) * (snap ? 1 : 1 - Math.exp(-k * dt));
   const speed = Math.hypot(p.vx, p.vy);
   const panicBoost = sim.panic.active && !reducedBob ? 0.08 : 0;
-  const speedFov = !reducedBob ? Math.min(0.06, (speed / 4.4) * 0.045) + panicBoost : 0;
+  const dashBoost = p.dashT > 0 && !reducedBob ? 0.10 : 0;
+  const speedFov = !reducedBob ? Math.min(0.06, (speed / 4.4) * 0.045) + panicBoost + dashBoost : 0;
   // Subtle look-ahead in movement direction in third-person for responsive game feel
   const lead = mode === 'third' && !focus ? 0.22 : 0;
   const px = focus ? p.x * 0.45 + focus.x * 0.55 : p.x + (p.vx / 4.4) * lead;

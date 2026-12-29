@@ -131,6 +131,30 @@ export function Minimap({
         ctx.fillRect(ox + f.x * scale - 2.4, oy + f.y * scale - 2.4, 4.8, 4.8);
       }
 
+      // Security cameras (when explored)
+      for (const cam of sim.cams) {
+        const ix = Math.floor(cam.x), iy = Math.floor(cam.y);
+        if (!seen.data[iy * sim.w + ix]) continue;
+        ctx.fillStyle = cam.alert > 0.2 ? '#ff3b4a' : '#ffb02e';
+        ctx.beginPath();
+        ctx.arc(ox + cam.x * scale, oy + cam.y * scale, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Patrolling Stalker hunter (visible on radar when nearby or chasing!)
+      if (sim.stalker) {
+        const st = sim.stalker;
+        const dS = Math.hypot(st.x - p.x, st.y - p.y);
+        if (dS < rad + 2.5 || st.state !== 'patrol') {
+          const sx = ox + st.x * scale, sy = oy + st.y * scale;
+          ctx.fillStyle = st.state === 'chase' ? 'rgba(255,40,60,0.34)' : 'rgba(255,60,80,0.22)';
+          ctx.beginPath(); ctx.moveTo(sx, sy); ctx.arc(sx, sy, 16, st.yaw - 0.5, st.yaw + 0.5); ctx.closePath(); ctx.fill();
+          ctx.fillStyle = '#ff2e44';
+          ctx.beginPath(); ctx.arc(sx, sy, 3.4, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1; ctx.stroke();
+        }
+      }
+
       // Best-run ghost
       const g = ghostRef.current;
       if (g) {

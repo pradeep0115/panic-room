@@ -2,13 +2,17 @@ import { THEMES } from '../../game/levels/themes';
 import { useState } from 'react';
 import { audio } from '../../game/audio/audio';
 import { hapticsSupported, vibrate } from '../../game/audio/haptics';
-import { presetFor, resetSave, updateSave, useSave, type Settings as S } from '../../systems/save/save';
+import { presetFor, replaceSave, resetSave, updateSave, useSave, type Settings as S } from '../../systems/save/save';
+import { downloadCloudSave, uploadCloudSave } from '../../systems/online/online';
 import { Row, Screen, Seg, Slider, Toggle, Btn, ConfirmModal } from '../components/ui';
 
 export function SettingsView({ back, inGame }: { back: () => void; inGame?: boolean }) {
   const save = useSave(); const s = save.settings;
   const [tab, setTab] = useState('gfx');
   const [confirmReset, setConfirmReset] = useState(false);
+  const [syncInput, setSyncInput] = useState('');
+  const [syncMsg, setSyncMsg] = useState('');
+  const [syncBusy, setSyncBusy] = useState(false);
   const set = (p: Partial<S>) => updateSave((d) => { Object.assign(d.settings, p); });
   const fsOk = typeof document !== 'undefined' && !!document.documentElement.requestFullscreen;
   const tabs = [['gfx', 'GRAPHICS'], ['aud', 'AUDIO'], ['ctl', 'CONTROLS'], ['acc', 'ACCESSIBILITY'], ['dat', 'DATA']];
@@ -57,7 +61,40 @@ export function SettingsView({ back, inGame }: { back: () => void; inGame?: bool
           <Row label="Language"><Seg label="language" value="en" options={[{ v: 'en', l: 'ENGLISH' }, { v: 'kn', l: 'ಕನ್ನಡ', off: true }, { v: 'hi', l: 'हिन्दी', off: true }]} onChange={() => {}} /></Row>
         </>)}
         {tab === 'dat' && (<>
-          <p className="muted">Guest ID: <code>{save.guestId}</code> (random, stays on this device)</p>
+          <p className="muted">Guest ID: <code>{save.guestId}</code> (random, stays anonymous)</p>
+          <Row label="Global Leaderboards" hint="Submit anonymous scores (nickname + score only) when online"><Toggle label="global leaderboards" on={s.onlineSync} onChange={(v) => set({ onlineSync: v })} /></Row>
+          {!inGame && (
+            <>
+              <Row full label="Cloud Save Sync (Web ↔ Android)" hint={save.syncCode ? `Active sync code: ${save.syncCode} — save this code to restore on another device` : 'Upload your save to get an anonymous 8-character transfer code'}>
+                <div className="cloudBox">
+                  <Btn kind="primary" disabled={syncBusy} onClick={async () => {
+                    setSyncBusy(true); setSyncMsg('Uploading…');
+                    const res = await uploadCloudSave(save.syncCode || undefined);
+                    setSyncBusy(false);
+                    if (res.ok && res.code) {
+                      updateSave((d) => { d.syncCode = res.code!; });
+                      setSyncMsg(`Saved! Your sync code is ${res.code}`);
+                      audio.play('ui-unlock');
+                    } else setSyncMsg(res.error || 'Upload failed.');
+                  }}>{save.syncCode ? `UPDATE CLOUD (${save.syncCode})` : 'UPLOAD & GET SYNC CODE'}</Btn>
+                  <div className="cloudRestore">
+                    <input value={syncInput} maxLength={12} placeholder="Enter sync code…" aria-label="Restore sync code" onChange={(e: any) => setSyncInput(e.target.value.toUpperCase())} />
+                    <Btn disabled={syncBusy || syncInput.trim().length < 6} onClick={async () => {
+                      setSyncBusy(true); setSyncMsg('Restoring…');
+                      const res = await downloadCloudSave(syncInput);
+                      setSyncBusy(false);
+                      if (res.ok && res.save) {
+                        replaceSave({ ...res.save, syncCode: syncInput.trim().toUpperCase() });
+                        setSyncMsg('Progress restored from cloud!');
+                        audio.play('ui-achieve');
+                      } else setSyncMsg(res.error || 'Restore failed.');
+                    }}>RESTORE</Btn>
+                  </div>
+                  {syncMsg && <small className="good">{syncMsg}</small>}
+                </div>
+              </Row>
+            </>
+          )}
           {inGame ? <p className="muted">Data options are available from the main menu.</p> : (
             <Row label="Reset all progress" hint="Deletes levels, achievements, profile and settings"><Btn kind="danger" onClick={() => setConfirmReset(true)}>RESET</Btn></Row>)}
         </>)}

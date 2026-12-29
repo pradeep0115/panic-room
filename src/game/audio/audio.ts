@@ -94,6 +94,10 @@ class AudioEngine {
       case 'whisper': this.noise(1.1, 0.07, 1800, 3200, 9, 'bandpass'); this.noise(0.9, 0.05, 2600, 1400, 12, 'bandpass', 0.25); this.tone(190, 1.0, 'sine', 0.03, { slide: 150 }); break;
       case 'scare': this.noise(0.5, 0.5, 5000, 800, 1.5, 'highpass'); this.tone(90, 0.6, 'sawtooth', 0.3, { slide: 40 }); this.tone(1200, 0.35, 'square', 0.12, { slide: 300 }); this.tone(1260, 0.35, 'square', 0.1, { slide: 320 }); break;
       case 'jump': this.tone(260, 0.16, 'triangle', 0.16, { slide: 520 }); break;
+      case 'dash': this.noise(0.16, 0.24, 3200, 500, 1.8, 'bandpass'); this.tone(440, 0.14, 'sawtooth', 0.08, { slide: 180 }); break;
+      case 'nearmiss': this.tone(740, 0.09, 'triangle', 0.15, { slide: 1180 }); this.tone(1180, 0.14, 'sine', 0.13, { delay: 0.05, slide: 1560 }); break;
+      case 'stalker-alert': this.tone(110, 0.55, 'sawtooth', 0.24, { slide: 75 }); this.tone(116, 0.55, 'sawtooth', 0.2, { slide: 72 }); this.noise(0.3, 0.16, 1800, 300, 2); break;
+      case 'cam-alert': this.tone(1320, 0.08, 'square', 0.12); this.tone(1320, 0.1, 'square', 0.12, { delay: 0.11 }); break;
       case 'land': this.noise(0.09, 0.2, 400, 150, 1); break;
       case 'crack': this.noise(0.18, 0.18, 2400, 700, 4); this.tone(90, 0.2, 'sawtooth', 0.05, { slide: 60 }); break;
       case 'collapse': this.noise(0.7, 0.4, 900, 80, 0.8, 'lowpass'); this.tone(70, 0.6, 'sawtooth', 0.15, { slide: 30 }); break;

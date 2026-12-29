@@ -5,6 +5,7 @@ import { bestStartYaw, createSim, step, TENSION_NAMES, type Sim } from '../../ga
 import { input } from '../../game/input/input';
 import { WORLDS, getLevel, getWorld, nextLevelId } from '../../game/levels';
 import { getTheme } from '../../game/levels/themes';
+import { dailyChallengeFor, nextEndlessLevel, type PlayMode } from '../../game/modes/modes';
 import { spendToken, useWallet, fmtMs, RESPAWNS_PER_TOKEN, MAX_TOKENS, claimDailyBonus, refillTokens, DAILY_BONUS_TOKENS } from '../../systems/wallet/wallet';
 import { IsoRenderer, type Focus } from '../../game/render/iso';
 import { GhostRecorder, decodeGhost, ghostAt, type GhostPose } from '../../game/engine/ghost';
@@ -12,26 +13,72 @@ import { Renderer3D, webglSupported } from '../../game/render/gl/renderer3d';
 import { CAM_ORDER, CAM_NAMES, type CamMode } from '../../game/render/gl/camera';
 import { scoreRun, type RunResult } from '../../game/scoring/scoring';
 import { ACHIEVEMENTS, SKINS, evaluate } from '../../systems/achievements/achievements';
-import { rankInfo, rankPoints } from '../../systems/rankings/rankings';
+import { SHOP_SKINS, getBeam, getTrail, runCoins } from '../../systems/shop/shop';
+import { recordMissionProgress, todayKey } from '../../systems/missions/missions';
+import { submitScore } from '../../systems/online/online';
+import { rankInfo, rankPoints, totalCleared } from '../../systems/rankings/rankings';
 import { emptyRecord, getSave, updateSave, useSave } from '../../systems/save/save';
 import { Btn, Stars, fmtTime } from '../components/ui';
+import { shareRunCard } from '../components/ShareCard';
 import { SettingsView } from '../screens/Settings';
 import { TouchControls } from './Touch';
 import { Minimap } from './Minimap';
 
 const isTouch = () => typeof window !== 'undefined' && ('ontouchstart' in window || (navigator.maxTouchPoints ?? 0) > 0);
+const ALL_SKINS = [...SKINS, ...SHOP_SKINS];
 
-interface Hud { time: number; deaths: number; got: number; total: number; tension: number; panic: number; clue: string; prompt: string; phase: string; fakeWin: boolean; alarm: boolean; rev: boolean; revWarn: boolean; locked: boolean }
-const H0: Hud = { time: 0, deaths: 0, got: 0, total: 0, tension: 0, panic: -1, clue: '', prompt: '', phase: 'ready', fakeWin: false, alarm: false, rev: false, revWarn: false, locked: false };
+interface Hud {
+  time: number; deaths: number; got: number; total: number; tension: number; panic: number;
+  clue: string; prompt: string; phase: string; fakeWin: boolean; alarm: boolean;
+  rev: boolean; revWarn: boolean; locked: boolean;
+  dashCd: number; combo: number; comboScore: number; nearMisses: number; stalkerState: string;
+}
+const H0: Hud = {
+  time: 0, deaths: 0, got: 0, total: 0, tension: 0, panic: -1,
+  clue: '', prompt: '', phase: 'ready', fakeWin: false, alarm: false,
+  rev: false, revWarn: false, locked: false,
+  dashCd: 0, combo: 0, comboScore: 0, nearMisses: 0, stalkerState: '',
+};
 
-interface Done { res: RunResult; newBest: boolean; ach: string[]; promoted: string | null }
+interface Done {
+  res: RunResult; newBest: boolean; ach: string[]; promoted: string | null;
+  coinsEarned: number; nearMisses: number; comboScore: number; dailyStreak?: number;
+}
+interface EndlessOver {
+  rooms: number; score: number; time: number; nearMisses: number; coinsEarned: number; newBest: boolean; cause: string;
+}
 
-export function GameView({ levelId, onExit, onLevel }: { key?: string; levelId: string; onExit: () => void; onLevel: (id: string) => void }) {
+export function GameView({
+  levelId,
+  playMode = 'campaign',
+  onExit,
+  onLevel,
+}: {
+  key?: string;
+  levelId: string;
+  playMode?: PlayMode;
+  onExit: () => void;
+  onLevel: (id: string) => void;
+}) {
   const save = useSave();
-  const level = getLevel(levelId)!; const baseWorld = getWorld(level.world)!;
-  const worldIdx = Math.max(0, WORLDS.findIndex((w) => w.id === level.world));
-  const th = getTheme(save.settings.theme); const world = th.palette ? { ...baseWorld, palette: th.palette } : baseWorld;
+  const dailyDef = playMode === 'daily' ? dailyChallengeFor() : null;
+  const [endlessRun, setEndlessRun] = useState(() => ({
+    room: 0, score: 0, time: 0, nearMisses: 0, coins: 0, seed: Date.now(), seen: [] as string[],
+    cur: nextEndlessLevel(0, [], Date.now()),
+  }));
+  const [endlessOver, setEndlessOver] = useState(null as EndlessOver | null);
+
+  const activeLevel = playMode === 'daily' ? dailyDef!.level : playMode === 'endless' ? endlessRun.cur.level : getLevel(levelId)!;
+  const activeSpeedScale = playMode === 'daily' ? dailyDef!.speedScale : playMode === 'endless' ? endlessRun.cur.speedScale : 1;
+  const forceHorror = playMode === 'daily' && !!dailyDef?.forceHorror;
+  const oneLifeMode = playMode === 'endless' || (playMode === 'daily' && !!dailyDef?.oneLife);
+
+  const baseWorld = getWorld(activeLevel.world)!;
+  const worldIdx = Math.max(0, WORLDS.findIndex((w) => w.id === activeLevel.world));
+  const th = getTheme(save.settings.theme);
+  const world = th.palette ? { ...baseWorld, palette: th.palette } : baseWorld;
   const worldRef = useRef(world); worldRef.current = world;
+
   const cvRef = useRef(null as HTMLCanvasElement | null);
   const glRef = useRef(null as HTMLCanvasElement | null);
   const fxRef = useRef(null as HTMLCanvasElement | null);
@@ -39,7 +86,11 @@ export function GameView({ levelId, onExit, onLevel }: { key?: string; levelId: 
   const r3Ref = useRef(null as Renderer3D | null);
   const rdRef = useRef(null as IsoRenderer | null);
   const settingsRef = useRef(save.settings); settingsRef.current = save.settings;
-  const skinRef = useRef(SKINS[0]); skinRef.current = SKINS.find((k: any) => k.id === save.character) ?? SKINS[0];
+  const skinRef = useRef(ALL_SKINS[0]); skinRef.current = ALL_SKINS.find((k) => k.id === save.character) ?? ALL_SKINS[0];
+  const beamRef = useRef(getBeam(save.beam).rgb); beamRef.current = getBeam(save.beam).rgb;
+  const trailRef = useRef(getTrail(save.trail)); trailRef.current = getTrail(save.trail);
+  const endlessRef = useRef(endlessRun); endlessRef.current = endlessRun;
+
   const pausedRef = useRef(false);
   const outLivesRef = useRef(false);
   const blockedRef = useRef(false);
@@ -47,13 +98,16 @@ export function GameView({ levelId, onExit, onLevel }: { key?: string; levelId: 
   const simRef = useRef(null as Sim | null);
   const ghostRef = useRef(null as (GhostPose & { speed: number }) | null);
   const yawRef = useRef(0);
+
   const [hud, setHud] = useState(H0);
   const [paused, setPaused] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [banner, setBanner] = useState(null as { text: string; sub?: string; tone: string } | null);
+  const [nearPop, setNearPop] = useState(null as { combo: number; points: number; label: string; id: number } | null);
   const [subs, setSubs] = useState([] as { id: number; t: string }[]);
   const [dying, setDying] = useState('');
   const [done, setDone] = useState(null as Done | null);
+  const [shareMsg, setShareMsg] = useState('');
   const [runKey, setRunKey] = useState(0);
   const [intro, setIntro] = useState(true);
   const wal = useWallet();
@@ -76,20 +130,35 @@ export function GameView({ levelId, onExit, onLevel }: { key?: string; levelId: 
   // Release WebGL2 context cleanly on unmount so multi-level sessions never exhaust browser GL contexts.
   useEffect(() => () => { r3Ref.current?.dispose(true); r3Ref.current = null; rdRef.current = null; }, []);
 
+  const roomKey = playMode === 'endless' ? `endless:${endlessRun.room}:${activeLevel.id}` : `${playMode}:${activeLevel.id}`;
+
   useEffect(() => {
     const cv = cvRef.current!; const wrap = wrapRef.current!;
-    // one token per level run (start, restart, replay, next level); 6 respawns per token
-    const payKey = `${levelId}:${runKey}`;
-    if (paidRef.current !== payKey) {
+    // Campaign costs 1 token per run (6 respawns). Daily Challenge & Endless are free arcade modes!
+    const payKey = `${roomKey}:${runKey}`;
+    if (playMode === 'campaign' && paidRef.current !== payKey) {
       if (!spendToken()) { blockedRef.current = true; setBlocked(true); return; }
       paidRef.current = payKey;
     }
     blockedRef.current = false; outLivesRef.current = false; pausedRef.current = false; setSettingsOpen(false);
-    setBlocked(false); setOutLives(false); setPaused(false);
-    livesRef.current = RESPAWNS_PER_TOKEN; setLives(RESPAWNS_PER_TOKEN);
-    const sim = createSim(level); simRef.current = sim;
+    setBlocked(false); setOutLives(false); setPaused(false); setEndlessOver(null); setShareMsg('');
+    const initLives = oneLifeMode ? 0 : RESPAWNS_PER_TOKEN;
+    livesRef.current = initLives; setLives(initLives);
+
+    const tr = trailRef.current;
+    const enableStalker = !!(activeLevel.horror || activeLevel.panic || forceHorror || (playMode === 'endless' && endlessRef.current.room >= 2));
+    const enableCams = !!(activeLevel.panic || activeLevel.difficulty >= 3 || playMode === 'endless');
+    const sim = createSim(activeLevel, {
+      speedScale: activeSpeedScale,
+      enableStalker,
+      enableCams,
+      trailColor: tr.color,
+      trailColor2: tr.color2,
+    });
+    simRef.current = sim;
     const startYaw = bestStartYaw(sim);
     sim.player.face = startYaw;
+
     if (!rdRef.current) rdRef.current = new IsoRenderer(cv);
     const rd = rdRef.current;
     if (!r3Ref.current && webglSupported()) { try { r3Ref.current = new Renderer3D(glRef.current!, fxRef.current!); } catch { r3Ref.current = null; } }
@@ -109,9 +178,15 @@ export function GameView({ levelId, onExit, onLevel }: { key?: string; levelId: 
         fit();
       }
     };
-    if (r3) r3.fear = level.horror ? settingsRef.current.horrorLevels : 0;
+    const isHorrorRoom = !!(activeLevel.horror || forceHorror);
+    if (r3) r3.fear = isHorrorRoom ? settingsRef.current.horrorLevels : 0;
     if (r3) r3.onScare = (k: 'watch' | 'jump') => { audio.play(k === 'jump' ? 'scare' : 'whisper'); if (k === 'jump') vibrate([40, 30, 80], settingsRef.current.haptics, settingsRef.current.hapticIntensity); };
-    let focus: Focus | null = null; let raf = 0; let last = 0; let hudT = 0; let over = false; let introGone = false; let subId = 0; let bannerTimer = 0;
+
+    let focus: Focus | null = null; let raf = 0; let last = 0; let hudT = 0; let over = false;
+    let introGone = playMode === 'endless' && endlessRef.current.room > 0;
+    let subId = 0; let nearId = 0; let bannerTimer = 0; let nearTimer = 0;
+    let lastDashesRecorded = 0;
+
     const showBanner = (text: string, sub: string | undefined, tone: string, ms: number) => {
       setBanner({ text, sub, tone });
       clearTimeout(bannerTimer);
@@ -129,15 +204,19 @@ export function GameView({ levelId, onExit, onLevel }: { key?: string; levelId: 
       updateSave((d) => { d.settings.minimap = nextMap; });
       showBanner(nextMap ? 'TACTICAL MAP ON' : 'TACTICAL MAP OFF', 'Press M to toggle', 'info', 1200);
     };
-    setDone(null); setDying(''); setBanner(null); setIntro(true); setHud(H0); setSubs([]);
-    updateSave((d) => { const r = d.levels[level.id] ?? emptyRecord(); r.attempts++; d.levels[level.id] = r; });
+    setDone(null); setDying(''); setBanner(null); setNearPop(null);
+    setIntro(!introGone);
+    setHud(H0); setSubs([]);
+    if (playMode === 'campaign') {
+      updateSave((d) => { const r = d.levels[activeLevel.id] ?? emptyRecord(); r.attempts++; d.levels[activeLevel.id] = r; });
+    }
     audio.configure(settingsRef.current); audio.startBed('game', worldIdx); input.attach();
     input.onPause = () => {
       if (over || outLivesRef.current || blockedRef.current) return;
       if (showSettingsRef.current) { setSettingsOpen(false); return; }
       setPause(!pausedRef.current);
     };
-    input.onRestart = () => { if (!over && !outLivesRef.current && !blockedRef.current) setPause(true); }; // R opens the pause menu: restarting costs a token, never by accident
+    input.onRestart = () => { if (!over && !outLivesRef.current && !blockedRef.current) setPause(true); };
     burnRef.current = () => {
       if (!spendToken()) return;
       livesRef.current = RESPAWNS_PER_TOKEN; setLives(RESPAWNS_PER_TOKEN);
@@ -145,9 +224,7 @@ export function GameView({ levelId, onExit, onLevel }: { key?: string; levelId: 
       pausedRef.current = false; audio.resume();
     };
 
-    // Initialize active camera mode & canvas size immediately before the first frame.
     applyMode();
-    // look controls: drag (mouse or touch) anywhere that is not a control; pointer-lock in first person
     let lookId = -1, lx = 0, ly = 0;
     const onDown = (e: PointerEvent) => { if (pausedRef.current || outLivesRef.current || over || input.camMode === 'classic' || input.camMode === 'iso') return; if ((e.target as HTMLElement).closest('button, .joyZone, .overlay, .intro, .minimap')) return; lookId = e.pointerId; lx = e.clientX; ly = e.clientY; if (input.camMode === 'first' && e.pointerType === 'mouse' && !document.pointerLockElement) wrap.requestPointerLock?.(); };
     const onMove = (e: PointerEvent) => { if (pausedRef.current || outLivesRef.current || over) return; if (document.pointerLockElement === wrap) { input.lookBy(e.movementX, e.movementY); return; } if (e.pointerId !== lookId) return; input.lookBy(e.clientX - lx, e.clientY - ly); lx = e.clientX; ly = e.clientY; };
@@ -161,9 +238,7 @@ export function GameView({ levelId, onExit, onLevel }: { key?: string; levelId: 
     const onVis = () => {
       if (document.hidden) {
         if (!over && !outLivesRef.current && !blockedRef.current) setPause(true);
-      } else {
-        reqWake();
-      }
+      } else reqWake();
     };
     document.addEventListener('visibilitychange', onVis);
     const onBackEvt = () => {
@@ -178,33 +253,105 @@ export function GameView({ levelId, onExit, onLevel }: { key?: string; levelId: 
 
     const handle = () => {
       const S = settingsRef.current;
+      // Record newly executed dashes toward Daily Missions cleanly
+      if (sim.player.dashesUsed > lastDashesRecorded) {
+        recordMissionProgress({ dashes: sim.player.dashesUsed - lastDashesRecorded });
+        lastDashesRecorded = sim.player.dashesUsed;
+      }
       for (const e of sim.events) {
         if (e.t === 'sfx') {
           audio.play(e.name);
           if (e.haptic) vibrate(e.haptic, S.haptics, S.hapticIntensity);
           if (e.sub && S.subtitles) subtitle(e.sub);
         } else if (e.t === 'focus') focus = { x: e.x, y: e.y, until: performance.now() / 1000 + e.ms / 1000 };
-        else if (e.t === 'banner') { showBanner(e.text, e.sub, e.tone, e.ms); }
-        else if (e.t === 'died') {
+        else if (e.t === 'banner') showBanner(e.text, e.sub, e.tone, e.ms);
+        else if (e.t === 'nearmiss') {
+          const nid = ++nearId;
+          setNearPop({ combo: e.combo, points: e.points, label: e.label, id: nid });
+          clearTimeout(nearTimer);
+          nearTimer = window.setTimeout(() => setNearPop(null), 1500);
+          recordMissionProgress({ nearmiss: 1 });
+        } else if (e.t === 'collect') {
+          recordMissionProgress({ shards: 1 });
+        } else if (e.t === 'died') {
           setDying(e.cause); setTimeout(() => setDying(''), 1100);
-          if (livesRef.current > 0) {
+          updateSave((d) => { d.stats.totalDeaths++; d.stats.longestSurvival = Math.max(d.stats.longestSurvival, sim.survivalBest); });
+          if (playMode === 'endless') {
+            over = true; input.clear(); clearTimeout(bannerTimer); setBanner(null);
+            const er = endlessRef.current;
+            const totalScoreNow = er.score + sim.comboScore;
+            const totalTimeNow = er.time + sim.time;
+            const totalNear = er.nearMisses + sim.nearMisses;
+            const prevBestRooms = getSave().endlessBestRooms;
+            const prevBestScore = getSave().endlessBestScore;
+            const newBest = er.room > prevBestRooms || totalScoreNow > prevBestScore;
+            updateSave((d) => {
+              d.endlessBestRooms = Math.max(d.endlessBestRooms, er.room);
+              d.endlessBestScore = Math.max(d.endlessBestScore, totalScoreNow);
+              const earned = evaluate(d, null, { endlessRooms: er.room });
+              earned.forEach((id) => { d.achievements[id] = Date.now(); });
+            });
+            if (er.room > 0) void submitScore({ board: 'endless', score: totalScoreNow, bestTime: totalTimeNow, rooms: er.room });
+            setTimeout(() => {
+              setEndlessOver({ rooms: er.room, score: totalScoreNow, time: totalTimeNow, nearMisses: totalNear, coinsEarned: er.coins, newBest, cause: e.cause });
+            }, 950);
+          } else if (playMode === 'daily' && oneLifeMode) {
+            // Sudden Death daily resets cleanly on death without draining tokens
+            livesRef.current = 0; setLives(0);
+          } else if (livesRef.current > 0) {
             livesRef.current--; setLives(livesRef.current);
             if (livesRef.current === 0) showBanner('LAST RESPAWN', 'The next death costs a token to continue', 'warn', 2600);
           } else {
             outLivesRef.current = true; pausedRef.current = true; input.clear(); audio.suspend(); setOutLives(true);
           }
-          updateSave((d) => { d.stats.totalDeaths++; d.stats.longestSurvival = Math.max(d.stats.longestSurvival, sim.survivalBest); });
-        } else if (e.t === 'panic') { audio.play('alarm'); }
-        else if (e.t === 'won') {
+        } else if (e.t === 'panic') {
+          audio.play('alarm');
+        } else if (e.t === 'won') {
           over = true; input.clear(); clearTimeout(bannerTimer); setBanner(null);
           const got = sim.shards.filter((k: any) => k.got).length;
-          const res = scoreRun(level, sim.time, sim.deaths, got, sim.shards.length);
-          const before = getSave(); const prev = before.levels[level.id]; const rpBefore = rankInfo(rankPoints(before)).name;
+          const res = scoreRun(activeLevel, sim.time, sim.deaths, got, sim.shards.length, sim.comboScore);
+
+          if (playMode === 'endless') {
+            const er = endlessRef.current;
+            const roomCoins = 35 + got * 20 + Math.min(80, sim.nearMisses * 10);
+            const nextRoomNum = er.room + 1;
+            const nextSeen = [...er.seen.slice(-12), activeLevel.id];
+            updateSave((d) => {
+              d.coins += roomCoins;
+              d.endlessBestRooms = Math.max(d.endlessBestRooms, nextRoomNum);
+              d.endlessBestScore = Math.max(d.endlessBestScore, er.score + res.score);
+            });
+            recordMissionProgress({ endless: 1, clears: 1, nodeath: 1 });
+            showBanner(`ROOM ${nextRoomNum} CLEARED!`, `+${res.score} pts · +${roomCoins} ◈ · Speed ${Math.round(Math.min(1.6, 1 + nextRoomNum * 0.06) * 100)}%`, 'info', 1400);
+            setTimeout(() => {
+              setEndlessRun((prev: typeof endlessRun) => ({
+                ...prev,
+                room: nextRoomNum,
+                score: prev.score + res.score,
+                time: prev.time + sim.time,
+                nearMisses: prev.nearMisses + sim.nearMisses,
+                coins: prev.coins + roomCoins,
+                seen: nextSeen,
+                cur: nextEndlessLevel(nextRoomNum, nextSeen, prev.seed),
+              }));
+            }, 950);
+            continue;
+          }
+
+          const isDaily = playMode === 'daily';
+          const coinsEarned = runCoins(res.stars, res.deaths, got, sim.nearMisses, isDaily);
+          const before = getSave(); const prev = before.levels[activeLevel.id];
+          const rpBefore = rankInfo(rankPoints(before)).name;
           const newBest = !prev?.cleared || prev.bestScore < res.score;
           const beatBest = !!prev?.cleared && prev.bestTime != null && res.time < prev.bestTime;
           let ach: string[] = [];
+          let streakOut: number | undefined;
+          const today = todayKey();
+          const yesterday = todayKey(Date.now() - 86_400_000);
+
           updateSave((d) => {
-            const r = d.levels[level.id] ?? emptyRecord();
+            d.coins += coinsEarned;
+            const r = d.levels[activeLevel.id] ?? emptyRecord();
             r.cleared = true;
             if (r.bestTime == null || res.time < r.bestTime) { rec.sample(sim.time, { x: sim.player.x, y: sim.player.y, z: sim.player.z, face: sim.player.face }); const enc = rec.encode(); if (enc.length > 7 && enc.length < 60000) r.ghost = enc; }
             r.bestTime = r.bestTime == null ? res.time : Math.min(r.bestTime, res.time);
@@ -212,31 +359,50 @@ export function GameView({ levelId, onExit, onLevel }: { key?: string; levelId: 
             r.bestStars = Math.max(r.bestStars, res.stars) as 1 | 2 | 3;
             r.fewestDeaths = r.fewestDeaths == null ? res.deaths : Math.min(r.fewestDeaths, res.deaths);
             r.bestShards = Math.max(r.bestShards, res.shards);
-            d.levels[level.id] = r; d.stats.totalClears++; if (level.panic) d.stats.panicClears++;
+            d.levels[activeLevel.id] = r; d.stats.totalClears++; if (activeLevel.panic) d.stats.panicClears++;
             d.stats.longestSurvival = Math.max(d.stats.longestSurvival, sim.survivalBest);
-            ach = evaluate(d, res, { horrorFull: !!level.horror && S.horrorLevels === 2, beatBest });
+            if (isDaily && d.lastDailyDate !== today) {
+              d.dailyStreak = d.lastDailyDate === yesterday ? d.dailyStreak + 1 : 1;
+              d.lastDailyDate = today;
+            }
+            if (isDaily) streakOut = d.dailyStreak;
+            ach = evaluate(d, res, { horrorFull: isHorrorRoom && S.horrorLevels === 2, beatBest, maxCombo: sim.maxCombo, dailyClear: isDaily });
             ach.forEach((id: string) => { d.achievements[id] = Date.now(); });
           });
-          const rpAfter = rankInfo(rankPoints(getSave())).name;
-          const nextId = nextLevelId(level.id);
+
+          recordMissionProgress({ clears: 1, nodeath: res.deaths === 0 ? 1 : 0 });
+          const afterSave = getSave();
+          const rpAfterNum = rankPoints(afterSave);
+          const rpAfter = rankInfo(rpAfterNum).name;
+          const totalStarsNow = Object.values(afterSave.levels).reduce((a, r) => a + (r.bestStars ?? 0), 0);
+          // Submit anonymous bests to Global Leaderboards when online
+          void submitScore({ board: 'overall', score: rpAfterNum, rooms: totalCleared(afterSave), stars: totalStarsNow });
+          void submitScore({ board: `level:${activeLevel.id}`, score: res.score, bestTime: res.time, stars: res.stars });
+          if (isDaily && dailyDef) void submitScore({ board: `daily:${dailyDef.date}`, score: res.score, bestTime: res.time, stars: res.stars });
+
+          const nextId = nextLevelId(activeLevel.id);
           const nextLvl = nextId ? getLevel(nextId) : null;
-          if (!nextLvl || nextLvl.world !== level.world) refillTokens();
-          setTimeout(() => { setDone({ res, newBest, ach, promoted: rpAfter !== rpBefore ? rpAfter : null }); audio.play(ach.length ? 'ui-achieve' : 'ui-unlock'); if (rpAfter !== rpBefore) setTimeout(() => audio.play('ui-rank'), 500); }, 1100);
+          if (playMode === 'campaign' && (!nextLvl || nextLvl.world !== activeLevel.world)) refillTokens();
+          setTimeout(() => {
+            setDone({ res, newBest, ach, promoted: rpAfter !== rpBefore ? rpAfter : null, coinsEarned, nearMisses: sim.nearMisses, comboScore: sim.comboScore, dailyStreak: streakOut });
+            audio.play(ach.length ? 'ui-achieve' : 'ui-unlock');
+            if (rpAfter !== rpBefore) setTimeout(() => audio.play('ui-rank'), 500);
+          }, 1100);
         }
       }
       sim.events.length = 0;
     };
 
-    // Adaptive quality: only ever steps DOWN, at most once per 3s window, and tells the player.
-    const rec = new GhostRecorder(); const bestGhost = decodeGhost(getSave().levels[level.id]?.ghost);
+    const rec = new GhostRecorder();
+    const bestGhost = playMode === 'campaign' ? decodeGhost(getSave().levels[activeLevel.id]?.ghost) : null;
     let hb = 0; let perfSum = 0, perfN = 0, perfStart = performance.now(), downgrades = 0;
     const perfCheck = (dtMs: number) => {
       const S = settingsRef.current;
-      if (!S.autoQuality || pausedRef.current || dtMs <= 0 || dtMs > 1500) return; // ignore pauses / tab switches
+      if (!S.autoQuality || pausedRef.current || dtMs <= 0 || dtMs > 1500) return;
       perfSum += dtMs; perfN++;
       if (performance.now() - perfStart < 3000) return;
       const avg = perfSum / perfN; perfSum = 0; perfN = 0; perfStart = performance.now();
-      const limit = S.fps === 30 ? 45 : 31; // ms per frame we consider "can't keep up"
+      const limit = S.fps === 30 ? 45 : 31;
       if (avg <= limit || downgrades >= 3) return;
       downgrades++;
       let change: Partial<typeof S> | null = null;
@@ -260,14 +426,19 @@ export function GameView({ levelId, onExit, onLevel }: { key?: string; levelId: 
       const dt = Math.max(0, Math.min(0.05, rawMs / 1000)); last = ms;
       if (S.resScale !== lastRes) { lastRes = S.resScale; fit(); }
       applyMode();
-      if (r3) r3.fear = level.horror ? S.horrorLevels : 0;
+      if (r3) r3.fear = isHorrorRoom ? S.horrorLevels : 0;
+      let simDt = dt;
       if (!pausedRef.current) {
-        step(sim, input.read(dt), dt);
+        if (sim.slowMo > 0) {
+          simDt = dt * 0.38;
+          sim.slowMo = Math.max(0, sim.slowMo - dt);
+        }
+        step(sim, input.read(dt), simDt);
         handle();
         audio.setTension(sim.tensionLevel);
         if (!introGone && sim.phase !== 'ready') {
           introGone = true; setIntro(false);
-          if (shownMode !== 'classic') { try { if (!localStorage.getItem('panic.tip3d')) { localStorage.setItem('panic.tip3d', '1'); showBanner('LOOK AROUND', 'Drag the mouse or screen to look · Q / X turn · C changes view · M toggles map', 'info', 3600); } } catch { /* storage blocked */ } }
+          if (shownMode !== 'classic') { try { if (!localStorage.getItem('panic.tip3d')) { localStorage.setItem('panic.tip3d', '1'); showBanner('LOOK AROUND', 'Drag to look · Shift Dash · C camera · M map', 'info', 3600); } } catch { /* */ } }
         }
       }
       if (!pausedRef.current && sim.phase === 'playing') rec.sample(sim.time, { x: sim.player.x, y: sim.player.y, z: sim.player.z, face: sim.player.face });
@@ -275,33 +446,65 @@ export function GameView({ levelId, onExit, onLevel }: { key?: string; levelId: 
       ghostRef.current = ghost;
       yawRef.current = shownMode === 'third' || shownMode === 'first' || shownMode === 'visitor' ? input.yaw : sim.player.face;
       const activeWorld = worldRef.current;
-      if (shownMode !== 'classic' && r3) r3.draw({ sim, world: activeWorld, settings: S, focus, skin: skinRef.current, now: ms / 1000, dt: pausedRef.current ? 0 : dt, mode: shownMode as CamMode, sex: S.avatar, ghost });
-      else rd.draw({ sim, world: activeWorld, settings: S, focus, skin: skinRef.current, now: ms / 1000, dt: pausedRef.current ? 0 : dt, ghost });
-      // horror audio: heartbeat that quickens with tension, rare whispers
-      if (!pausedRef.current && (S.horror > 0 || !!level.horror) && sim.phase === 'playing' && (sim.tensionLevel >= 2 || (level.horror && S.horrorLevels > 0))) { hb -= dt; if (hb <= 0) { audio.play('heartbeat'); hb = [1.5, 1.4, 1.1, 0.8, 0.55][sim.tensionLevel]; } }
+      if (shownMode !== 'classic' && r3) {
+        r3.draw({ sim, world: activeWorld, settings: S, focus, skin: skinRef.current, beamCol: beamRef.current, now: ms / 1000, dt: pausedRef.current ? 0 : simDt, mode: shownMode as CamMode, sex: S.avatar, ghost });
+      } else {
+        rd.draw({ sim, world: activeWorld, settings: S, focus, skin: skinRef.current, now: ms / 1000, dt: pausedRef.current ? 0 : simDt, ghost });
+      }
+      if (!pausedRef.current && (S.horror > 0 || isHorrorRoom || sim.stalker?.state === 'chase') && sim.phase === 'playing' && (sim.tensionLevel >= 2 || (isHorrorRoom && S.horrorLevels > 0))) {
+        hb -= dt; if (hb <= 0) { audio.play('heartbeat'); hb = [1.5, 1.4, 1.1, 0.8, 0.55][sim.tensionLevel]; }
+      }
       hudT += dt;
-      if (hudT > 0.1) {
+      if (hudT > 0.08) {
         hudT = 0;
-        setHud({ time: sim.time, deaths: sim.deaths, got: sim.shards.filter((k: any) => k.got).length, total: sim.shards.length, tension: sim.tensionLevel, panic: sim.panic.active ? sim.panic.remaining : -1, clue: sim.clueText ?? '', prompt: sim.prompt ?? '', phase: sim.phase, fakeWin: sim.fakeWin > 0, alarm: sim.alarm, rev: sim.rev.t > 0, revWarn: sim.rev.warn > 0, locked: sim.exitLocked });
+        setHud({
+          time: sim.time, deaths: sim.deaths, got: sim.shards.filter((k: any) => k.got).length, total: sim.shards.length,
+          tension: sim.tensionLevel, panic: sim.panic.active ? sim.panic.remaining : -1,
+          clue: sim.clueText ?? '', prompt: sim.prompt ?? '', phase: sim.phase, fakeWin: sim.fakeWin > 0, alarm: sim.alarm,
+          rev: sim.rev.t > 0, revWarn: sim.rev.warn > 0, locked: sim.exitLocked,
+          dashCd: sim.player.dashCd, combo: sim.combo, comboScore: sim.comboScore, nearMisses: sim.nearMisses,
+          stalkerState: sim.stalker ? sim.stalker.state : '',
+        });
       }
     };
     raf = requestAnimationFrame(frame);
-    (window as any).__panic = { sim, input, r3, get paused() { return pausedRef.current; } }; // test hook (read-only use)
-    return () => { cancelAnimationFrame(raf); ro.disconnect(); document.removeEventListener('visibilitychange', onVis); window.removeEventListener('panic:back', onBackEvt); removeEventListener('blur', onBlur); wakeLock?.release?.().catch?.(() => {}); input.detach(); input.onPause = null; input.onRestart = null; input.onCamera = null; input.onMap = null; input.camMode = 'classic'; wrap.removeEventListener('pointerdown', onDown); removeEventListener('pointermove', onMove); removeEventListener('pointerup', onUp); document.pointerLockElement && document.exitPointerLock?.(); clearTimeout(bannerTimer); audio.stopBed(); };
-  }, [levelId, runKey]);
+    (window as any).__panic = { sim, input, r3, get paused() { return pausedRef.current; } };
+    return () => {
+      cancelAnimationFrame(raf); ro.disconnect(); document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('panic:back', onBackEvt); removeEventListener('blur', onBlur);
+      wakeLock?.release?.().catch?.(() => {});
+      input.detach(); input.onPause = null; input.onRestart = null; input.onCamera = null; input.onMap = null; input.camMode = 'classic';
+      wrap.removeEventListener('pointerdown', onDown); removeEventListener('pointermove', onMove); removeEventListener('pointerup', onUp);
+      document.pointerLockElement && document.exitPointerLock?.(); clearTimeout(bannerTimer); clearTimeout(nearTimer); audio.stopBed();
+    };
+  }, [roomKey, runKey]);
 
   useEffect(() => { input.joySens = save.settings.joySens; input.moveMode = save.settings.moveMode; audio.configure(save.settings); }, [save.settings]);
 
-  const nxt = nextLevelId(levelId);
+  const nxt = playMode === 'campaign' ? nextLevelId(activeLevel.id) : null;
   const nxtLvl = nxt ? getLevel(nxt) : null;
-  const worldDone = !!done && (!nxtLvl || nxtLvl.world !== level.world);
-  const allDone = !!done && !nxt;
-  const prevBestTime = save.levels[levelId]?.bestTime ?? null;
+  const worldDone = !!done && playMode === 'campaign' && (!nxtLvl || nxtLvl.world !== activeLevel.world);
+  const allDone = !!done && playMode === 'campaign' && !nxt;
+  const prevBestTime = playMode === 'campaign' ? (save.levels[activeLevel.id]?.bestTime ?? null) : null;
+  const splitDelta = prevBestTime != null && hud.phase === 'playing' ? hud.time - prevBestTime : null;
   const S = save.settings;
   const tName = TENSION_NAMES[hud.tension];
   const touch = isTouch();
   const flash = hud.alarm && !S.reducedFlash;
-  const modalLocked = blocked || outLives || !!done;
+  const modalLocked = blocked || outLives || !!done || !!endlessOver;
+  const myRank = rankInfo(rankPoints(save)).name;
+
+  const doShare = async (opts: { modeTitle: string; time: number | null; score: number; stars: number; deaths: number; nearMisses: number; rooms?: number }) => {
+    const r = await shareRunCard({
+      ...opts,
+      levelName: playMode === 'endless' ? `Endless Room ${opts.rooms ?? 0}` : activeLevel.name,
+      worldName: playMode === 'endless' ? 'ENDLESS SURVIVAL' : world.name,
+      nickname: save.nickname,
+      rankName: myRank,
+      accent: world.palette.accent,
+    });
+    setShareMsg(r === 'shared' ? 'Shared!' : r === 'downloaded' ? 'Score card PNG saved!' : 'Share unavailable');
+  };
 
   return (
     <div className={`game t${hud.tension} ${flash ? 'alarm' : ''}`} ref={wrapRef} onContextMenu={(e: any) => e.preventDefault()}>
@@ -313,21 +516,48 @@ export function GameView({ levelId, onExit, onLevel }: { key?: string; levelId: 
         <div className="chip">
           <b>{fmtTime(hud.time)}</b>
           <small>
-            TARGET {level.timeTarget}s
-            {prevBestTime != null && hud.phase === 'playing' ? (
-              <span className={hud.time <= prevBestTime ? 'deltaGood' : 'deltaBad'}>
-                {' '}· PB {fmtTime(prevBestTime)}
-              </span>
-            ) : null}
+            {playMode === 'endless'
+              ? `ROOM ${endlessRun.room + 1} · ${Math.round(activeSpeedScale * 100)}% SPD`
+              : <>
+                  TARGET {activeLevel.timeTarget}s
+                  {splitDelta != null ? (
+                    <span className={splitDelta <= 0 ? 'deltaGood' : 'deltaBad'}>
+                      {' '}· {splitDelta <= 0 ? '' : '+'}{splitDelta.toFixed(1)}s PB
+                    </span>
+                  ) : null}
+                </>}
           </small>
         </div>
-        <div className="chip c"><b>{level.name}</b><small>{hud.panic >= 0 ? '' : `LEVEL ${level.index} · ${tName}`}</small></div>
-        <div className="chip r"><b>☠ {hud.deaths} <span className="hearts" aria-label={`${lives} respawns left`}>{'♥'.repeat(lives)}{'♡'.repeat(RESPAWNS_PER_TOKEN - lives)}</span></b><small>⚡ {wal.tokens}/{MAX_TOKENS}{hud.total ? ` · ◆ ${hud.got}/${hud.total}` : ''}</small></div>
+        <div className="chip c">
+          <b>{playMode === 'daily' ? `DAILY · ${activeLevel.name}` : playMode === 'endless' ? `ENDLESS #${endlessRun.room + 1}` : activeLevel.name}</b>
+          <small>{hud.panic >= 0 ? '' : playMode === 'daily' ? `${dailyDef!.modifierName} · ${tName}` : `LEVEL ${activeLevel.index} · ${tName}`}</small>
+        </div>
+        <div className="chip r">
+          <b>
+            ☠ {hud.deaths}{' '}
+            {oneLifeMode
+              ? <span className="hearts" aria-label="One life">♥ 1 LIFE</span>
+              : <span className="hearts" aria-label={`${lives} respawns left`}>{'♥'.repeat(lives)}{'♡'.repeat(RESPAWNS_PER_TOKEN - lives)}</span>}
+          </b>
+          <small>
+            {playMode === 'endless' ? `SCORE ${endlessRun.score + hud.comboScore}` : `⚡ ${wal.tokens}/${MAX_TOKENS}`}
+            {hud.total ? ` · ◆ ${hud.got}/${hud.total}` : ''}
+          </small>
+        </div>
         <button className="pauseBtn camBtn" aria-label="Change camera" title={`Camera: ${CAM_NAMES[S.camera as CamMode] ?? S.camera} (C)`} disabled={modalLocked || paused} onClick={() => input.onCamera?.()}>📷</button>
         <button className="pauseBtn" aria-label="Pause" title="Pause (Esc / P)" disabled={modalLocked} onClick={() => { audio.play('ui-click'); setPause(true); }}>❚❚</button>
       </div>
       <div className="tension" aria-label={`tension ${tName}`}>{[0, 1, 2, 3, 4].map((i) => <i key={i} className={i <= hud.tension && hud.tension > 0 ? `on l${i}` : ''} />)}</div>
-      {S.minimap && !blocked && !done && <Minimap simRef={simRef} ghostRef={ghostRef} yawRef={yawRef} horror={!!level.horror && S.horrorLevels > 0} accent={world.palette.accent} touch={touch} onToggle={() => input.onMap?.()} />}
+      {hud.stalkerState === 'chase' && <div className="warnTag stalkerTag">⚠ STALKER HUNTING YOU</div>}
+      {hud.combo > 0 && <div className="comboHud" role="status"><b>×{hud.combo} ADRENALINE</b><small>+{hud.comboScore} PTS</small></div>}
+      {nearPop && <div key={nearPop.id} className="nearPop">⚡ {nearPop.label} <b>+{nearPop.points}</b></div>}
+      {!touch && hud.phase === 'playing' && !modalLocked && (
+        <div className={`dashMeter ${hud.dashCd <= 0 ? 'ready' : ''}`} aria-hidden="true">
+          <span>SHIFT · DASH</span>
+          <div><i style={{ width: `${Math.round(Math.max(0, 1 - hud.dashCd / 1.25) * 100)}%` }} /></div>
+        </div>
+      )}
+      {S.minimap && !blocked && !done && !endlessOver && <Minimap simRef={simRef} ghostRef={ghostRef} yawRef={yawRef} horror={!!(activeLevel.horror || forceHorror) && S.horrorLevels > 0} accent={world.palette.accent} touch={touch} onToggle={() => input.onMap?.()} />}
       {hud.panic >= 0 && <div className={`timer ${hud.panic < 8 ? 'low' : ''}`} role="timer"><small>ESCAPE IN</small><b>{hud.panic.toFixed(1)}</b></div>}
       {hud.revWarn && <div className="warnTag">⚠ CONTROLS ABOUT TO REVERSE</div>}
       {hud.rev && <div className="warnTag rev">⇄ CONTROLS REVERSED</div>}
@@ -339,15 +569,21 @@ export function GameView({ levelId, onExit, onLevel }: { key?: string; levelId: 
       {dying && <div className="dying"><b>YOU DIED</b><small>{dying}</small></div>}
       {intro && hud.phase === 'ready' && !paused && !blocked && (
         <div className="intro" onClick={() => setIntro(false)}>
-          <small>{world.name.toUpperCase()} · LEVEL {level.index}</small><h3>{level.name}</h3><p>{level.intro}</p><p className="obj">▸ {level.objective}</p>
-          {level.horror && S.horrorLevels > 0 && <p className="warnH">⚠ HORROR LEVEL — forced darkness, sudden sounds and blackouts. Cosmetic only: the traps stay fair. Soften it in Settings → Horror levels.</p>}
-          {level.tutorial && <p className="keys">{touch ? 'Left stick: move · Drag right: look · JUMP / USE · ⌖ recenter · MAP · ❚❚ pause' : 'WASD / Arrows: move · Space: jump · Enter/E: interact · C: camera · M: map · Mouse drag / Q·X: look · Esc: pause'}</p>}
+          <small>
+            {playMode === 'daily' ? `DAILY CHALLENGE · ${dailyDef!.date} · ${dailyDef!.modifierName}` : playMode === 'endless' ? `ENDLESS SURVIVAL · ROOM ${endlessRun.room + 1}` : `${world.name.toUpperCase()} · LEVEL ${activeLevel.index}`}
+          </small>
+          <h3>{activeLevel.name}</h3>
+          <p>{playMode === 'daily' ? dailyDef!.modifierDesc : activeLevel.intro}</p>
+          <p className="obj">▸ {activeLevel.objective}</p>
+          {(activeLevel.horror || forceHorror) && S.horrorLevels > 0 && <p className="warnH">⚠ HORROR LEVEL — Stalker patrol, darkness, and sudden scares active. Soften horror in Settings → Controls.</p>}
+          {activeLevel.tutorial && <p className="keys">{touch ? 'Left stick: move · Drag right: look · JUMP / DASH / USE · ⌖ recenter · MAP' : 'WASD / Arrows: move · Space: jump · Shift: Dash · Enter/E: interact · C: camera · M: map · Mouse drag / Q·X: look'}</p>}
           <p className="go">Move to begin — the timer starts when you do.</p>
         </div>)}
-      {touch && !paused && !done && !outLives && !blocked && (
+      {touch && !paused && !done && !outLives && !blocked && !endlessOver && (
         <TouchControls
           s={S}
           canInteract={!!hud.prompt}
+          dashReady={hud.dashCd <= 0}
           canRecenter={S.camera === 'third' || S.camera === 'first' || S.camera === 'visitor'}
           onRecenter={() => { const s = simRef.current; if (s) { input.recenter(s.player.face); audio.play('ui-click'); } }}
           onToggleMap={() => input.onMap?.()}
@@ -357,13 +593,13 @@ export function GameView({ levelId, onExit, onLevel }: { key?: string; levelId: 
         <div className="overlay" role="dialog" aria-label="Paused"><div className="panel stack">
           <h2 className="center">PAUSED</h2>
           <div className="resGrid pauseStats">
-            <span>LEVEL</span><b>{world.name} · #{level.index}</b>
+            <span>MODE</span><b>{playMode === 'daily' ? 'Daily Challenge' : playMode === 'endless' ? `Endless #${endlessRun.room + 1}` : `${world.name} · #${activeLevel.index}`}</b>
             <span>TIME</span><b>{fmtTime(hud.time)}</b>
-            <span>RESPAWNS</span><b>{lives}/{RESPAWNS_PER_TOKEN}</b>
+            <span>RESPAWNS</span><b>{oneLifeMode ? '1 LIFE' : `${lives}/${RESPAWNS_PER_TOKEN}`}</b>
             <span>CAMERA</span><b>{CAM_NAMES[S.camera as CamMode] ?? S.camera}</b>
           </div>
           <Btn kind="primary" onClick={() => setPause(false)}>RESUME</Btn>
-          <Btn disabled={wal.tokens < 1} onClick={() => { setPause(false); setRunKey((k: number) => k + 1); }} sub={wal.tokens < 1 ? `next token in ${fmtMs(wal.msToNext)}` : 'costs 1 ⚡ token'}>RESTART LEVEL</Btn>
+          <Btn disabled={playMode === 'campaign' && wal.tokens < 1} onClick={() => { setPause(false); setRunKey((k: number) => k + 1); }} sub={playMode !== 'campaign' ? 'Free retry' : wal.tokens < 1 ? `next token in ${fmtMs(wal.msToNext)}` : 'costs 1 ⚡ token'}>RESTART LEVEL</Btn>
           <div className="two">
             <Btn onClick={() => setSettingsOpen(true)}>SETTINGS</Btn>
             <Btn onClick={() => updateSave((d) => { d.settings.mute = !d.settings.mute; })}>{S.mute ? '🔇 MUTED' : '🔊 SOUND'}</Btn>
@@ -373,7 +609,7 @@ export function GameView({ levelId, onExit, onLevel }: { key?: string; levelId: 
       {blocked && (
         <div className="overlay" role="dialog" aria-label="Out of tokens"><div className="panel stack center">
           <h2>OUT OF TOKENS</h2>
-          <p>Every level run costs 1 ⚡ token. You get one back every 2 minutes (up to {MAX_TOKENS}).</p>
+          <p>Every campaign run costs 1 ⚡ token. You get one back every 2 minutes (up to {MAX_TOKENS}), or play Daily/Endless free!</p>
           <div className="bigTok">⚡ {wal.tokens}/{MAX_TOKENS}</div>
           <p className="muted">Next token in <b>{fmtMs(wal.msToNext)}</b> · full in {fmtMs(wal.msToFull)}</p>
           {wal.dailyReady && <Btn kind="primary" onClick={() => { if (claimDailyBonus()) audio.play('ui-unlock'); }}>CLAIM +{DAILY_BONUS_TOKENS} FREE DAILY TOKENS</Btn>}
@@ -391,18 +627,46 @@ export function GameView({ levelId, onExit, onLevel }: { key?: string; levelId: 
           <Btn kind="ghost" onClick={onExit}>GIVE UP</Btn>
         </div></div>)}
       {paused && showSettings && <div className="overlay solid"><SettingsView inGame back={() => setSettingsOpen(false)} /></div>}
+      {endlessOver && (
+        <div className="overlay" role="dialog" aria-label="Endless game over"><div className="panel stack center">
+          <small className="muted">ENDLESS SURVIVAL</small>
+          <h2>RUN ENDED</h2>
+          <small className="muted">{endlessOver.cause}</small>
+          <div className="resGrid">
+            <span>ROOMS CLEARED</span><b>{endlessOver.rooms}</b>
+            <span>SCORE</span><b>{endlessOver.score}</b>
+            <span>NEAR MISSES</span><b>{endlessOver.nearMisses}</b>
+            <span>COINS EARNED</span><b>+{endlessOver.coinsEarned} ◈</b>
+          </div>
+          {endlessOver.newBest && <p className="good">NEW ENDLESS RECORD!</p>}
+          {shareMsg && <small className="good">{shareMsg}</small>}
+          <Btn kind="primary" onClick={() => { const seed = Date.now(); setEndlessRun({ room: 0, score: 0, time: 0, nearMisses: 0, coins: 0, seed, seen: [], cur: nextEndlessLevel(0, [], seed) }); setRunKey((k: number) => k + 1); }}>PLAY AGAIN</Btn>
+          <Btn onClick={() => void doShare({ modeTitle: 'Endless Survival', time: endlessOver.time, score: endlessOver.score, stars: 0, deaths: 1, nearMisses: endlessOver.nearMisses, rooms: endlessOver.rooms })}>↗ SHARE SCORE CARD</Btn>
+          <Btn kind="ghost" onClick={onExit}>BACK TO MENU</Btn>
+        </div></div>)}
       {done && (
         <div className="overlay" role="dialog" aria-label="Level complete"><div className="panel stack center">
-          <small className="muted">{level.name}</small><h2>{worldDone ? 'WORLD CLEARED' : 'ESCAPED!'}</h2>
+          <small className="muted">{playMode === 'daily' ? `DAILY CHALLENGE · ${dailyDef!.modifierName}` : activeLevel.name}</small>
+          <h2>{worldDone ? 'WORLD CLEARED' : playMode === 'daily' ? 'DAILY CLEARED!' : 'ESCAPED!'}</h2>
           <Stars n={done.res.stars} />
-          <div className="resGrid"><span>TIME</span><b>{fmtTime(done.res.time)}</b><span>DEATHS</span><b>{done.res.deaths}</b><span>SHARDS</span><b>{done.res.shards}/{done.res.shardsTotal}</b><span>SCORE</span><b>{done.res.score}</b></div>
+          <div className="resGrid">
+            <span>TIME</span><b>{fmtTime(done.res.time)}</b>
+            <span>DEATHS</span><b>{done.res.deaths}</b>
+            <span>SHARDS</span><b>{done.res.shards}/{done.res.shardsTotal}</b>
+            <span>NEAR MISS</span><b>{done.nearMisses} (+{done.comboScore})</b>
+            <span>SCORE</span><b>{done.res.score}</b>
+            <span>REWARD</span><b className="good">+{done.coinsEarned} ◈</b>
+          </div>
+          {done.dailyStreak ? <p className="good">🔥 DAILY STREAK: {done.dailyStreak} DAY{done.dailyStreak === 1 ? '' : 'S'}</p> : null}
           {done.newBest && <p className="good">NEW PERSONAL BEST</p>}
           {done.promoted && <p className="good">RANK UP → {done.promoted}</p>}
           {done.ach.map((id: string) => <p key={id} className="good">🏆 {ACHIEVEMENTS.find((a) => a.id === id)?.name}</p>)}
           {worldDone && <p>{world.name} complete! Tokens refilled to {MAX_TOKENS}/{MAX_TOKENS} · Reward: {world.reward}. {allDone ? 'You conquered all 11 worlds of PANIC ROOM!' : 'Next world awaits.'}</p>}
+          {shareMsg && <small className="good">{shareMsg}</small>}
           {nxt && <Btn kind="primary" disabled={wal.tokens < 1} onClick={() => onLevel(nxt)} sub={wal.tokens < 1 ? `next token in ${fmtMs(wal.msToNext)}` : 'costs 1 ⚡ token'}>NEXT LEVEL</Btn>}
-          <Btn kind={nxt ? '' : 'primary'} disabled={wal.tokens < 1} onClick={() => setRunKey((k: number) => k + 1)} sub={wal.tokens < 1 ? `next token in ${fmtMs(wal.msToNext)}` : 'costs 1 ⚡ token'}>REPLAY</Btn>
-          <Btn kind="ghost" onClick={onExit}>LEVEL SELECT</Btn>
+          <Btn onClick={() => void doShare({ modeTitle: playMode === 'daily' ? `Daily Challenge (${dailyDef!.date})` : `${world.name} · Level ${activeLevel.index}`, time: done.res.time, score: done.res.score, stars: done.res.stars, deaths: done.res.deaths, nearMisses: done.nearMisses })}>↗ SHARE SCORE CARD</Btn>
+          <Btn kind={nxt ? '' : 'primary'} disabled={playMode === 'campaign' && wal.tokens < 1} onClick={() => setRunKey((k: number) => k + 1)} sub={playMode !== 'campaign' ? 'Free replay' : wal.tokens < 1 ? `next token in ${fmtMs(wal.msToNext)}` : 'costs 1 ⚡ token'}>REPLAY</Btn>
+          <Btn kind="ghost" onClick={onExit}>{playMode === 'campaign' ? 'LEVEL SELECT' : 'BACK TO MENU'}</Btn>
         </div></div>)}
     </div>
   );

@@ -7,6 +7,7 @@ import { Setup, Splash, Welcome } from '../ui/screens/Boot';
 import { Levels, Menu, Worlds, continueTarget } from '../ui/screens/Menu';
 import { About, Achievements, Character, ErrorScreen, Legal, Ranks } from '../ui/screens/Meta';
 import { SettingsView } from '../ui/screens/Settings';
+import type { PlayMode } from '../game/modes/modes';
 
 const isPortraitPhone = () =>
   typeof window !== 'undefined' &&
@@ -21,6 +22,7 @@ export function App() {
   scrRef.current = scr;
   const stack = useRef([] as string[]);
   const [levelId, setLevelId] = useState('w1-l1');
+  const [playMode, setPlayMode] = useState('campaign' as PlayMode);
   const [worldSel, setWorldSel] = useState(undefined as string | undefined);
   const [unlocked, setUnlocked] = useState(false);
   const [offline, setOffline] = useState(typeof navigator !== 'undefined' && navigator.onLine === false);
@@ -37,11 +39,12 @@ export function App() {
   };
   const back = () => setScr(stack.current.pop() ?? 'menu');
   const root = (s: string) => { stack.current = []; setScr(s); };
-  const play = (id: string) => {
+  const play = (id: string, mode: PlayMode = 'campaign') => {
     setLevelId(id);
-    stack.current = ['levels'];
+    setPlayMode(mode);
+    stack.current = [mode === 'campaign' ? 'levels' : 'menu'];
     setScr('game');
-    try { window.history.pushState({ scr: 'game', id }, ''); } catch { /* ignore */ }
+    try { window.history.pushState({ scr: 'game', id, mode }, ''); } catch { /* ignore */ }
   };
 
   // Native Android hardware Back button (Capacitor App plugin) + mobile browser popstate fallback
@@ -151,9 +154,9 @@ export function App() {
     case 'splash': view = <Splash onDone={() => root(save.firstRunDone ? 'menu' : 'welcome')} />; break;
     case 'welcome': view = <Welcome onStart={() => go('setup')} onSettings={() => go('settings')} onPrivacy={() => go('privacy')} onTerms={() => go('terms')} />; break;
     case 'setup': view = <Setup onDone={() => root('menu')} />; break;
-    case 'menu': view = <Menu nav={(s: string) => { if (s === 'levels') setWorldSel(undefined); go(s); }} play={play} />; break;
+    case 'menu': view = <Menu nav={(s: string) => { if (s === 'levels') setWorldSel(undefined); go(s); }} play={(id: string) => play(id, 'campaign')} playDaily={() => play('w1-l1', 'daily')} playEndless={() => play('w1-l1', 'endless')} />; break;
     case 'worlds': view = <Worlds back={back} openWorld={(id: string) => { setWorldSel(id); go('levels'); }} />; break;
-    case 'levels': view = <Levels back={back} play={play} world={worldSel} />; break;
+    case 'levels': view = <Levels back={back} play={(id: string) => play(id, 'campaign')} world={worldSel} />; break;
     case 'ranks': view = <Ranks back={back} />; break;
     case 'ach': view = <Achievements back={back} />; break;
     case 'char': view = <Character back={back} />; break;
@@ -161,7 +164,7 @@ export function App() {
     case 'about': view = <About back={back} />; break;
     case 'privacy': view = <Legal kind="privacy" back={back} />; break;
     case 'terms': view = <Legal kind="terms" back={back} />; break;
-    case 'game': view = <GameView key={levelId} levelId={levelId} onExit={() => root('levels')} onLevel={(id: string) => { setLevelId(id); }} />; break;
+    case 'game': view = <GameView key={`${playMode}:${levelId}`} levelId={levelId} playMode={playMode} onExit={() => root(playMode === 'campaign' ? 'levels' : 'menu')} onLevel={(id: string) => { setLevelId(id); }} />; break;
     default: view = <ErrorScreen message="Unknown screen" onRetry={() => root('menu')} />;
   }
   void continueTarget;

@@ -18,9 +18,12 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   { id: 'horror-survivor', name: 'Into the Dark', desc: 'Clear a HORROR level on FULL intensity.', reward: 'skin:shadow' },
   { id: 'veteran', name: 'Facility Veteran', desc: 'Clear 25 levels across any worlds.', reward: 'skin:gold' },
   { id: 'master', name: 'Labyrinth Master', desc: 'Clear 50 levels across any worlds.' },
+  { id: 'adrenaline', name: 'Adrenaline Rush', desc: 'Reach a 3× Near-Miss combo in a single run.' },
+  { id: 'daily-hero', name: 'Daily Challenger', desc: 'Complete a Daily Challenge room.' },
+  { id: 'endless-five', name: 'Unstoppable', desc: 'Survive 5 rooms in Endless Survival.' },
 ];
 
-export interface EvalContext { horrorFull?: boolean; beatBest?: boolean }
+export interface EvalContext { horrorFull?: boolean; beatBest?: boolean; maxCombo?: number; dailyClear?: boolean; endlessRooms?: number }
 
 /** Returns ids newly earned by this state change. */
 export function evaluate(save: SaveData, run: RunResult | null, ctx?: EvalContext): string[] {
@@ -38,7 +41,10 @@ export function evaluate(save: SaveData, run: RunResult | null, ctx?: EvalContex
     if (ctx?.beatBest) grant('ghost-racer');
     if (lvl?.panic) grant('panic-master');
     if (lvl?.horror && ctx?.horrorFull) grant('horror-survivor');
+    if ((ctx?.maxCombo ?? 0) >= 3) grant('adrenaline');
+    if (ctx?.dailyClear) grant('daily-hero');
   }
+  if ((ctx?.endlessRooms ?? save.endlessBestRooms) >= 5) grant('endless-five');
   const clearedCount = ALL_LEVELS.filter((l) => save.levels[l.id]?.cleared).length;
   if (ALL_LEVELS.filter((l) => l.world === 'facility').every((l) => save.levels[l.id]?.cleared)) grant('world-explorer');
   if (ALL_LEVELS.filter((l) => l.world === 'mansion').every((l) => save.levels[l.id]?.cleared)) grant('mansion-clear');
