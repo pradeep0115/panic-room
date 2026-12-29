@@ -88,8 +88,8 @@ export function detectQuality(): Quality {
     const cores = nav.hardwareConcurrency ?? 4;
     const mem = nav.deviceMemory ?? 4;
     const mobile = /Android|iPhone|iPad|Mobi/i.test(navigator.userAgent);
-    if (mem <= 2 || cores <= 4) return 'low';
-    if (mobile || mem <= 4) return 'medium';
+    if (mem <= 2 || cores <= 2) return 'low';
+    if (mobile || mem <= 4 || cores <= 4) return 'medium';
     return 'high';
   } catch {
     return 'medium';

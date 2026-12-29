@@ -1,4 +1,5 @@
-// Articulated low-poly human (male / female) built from boxes, posed on the CPU each frame.
+// Stylized articulated 3D human survivor (male / female) with smooth sculpted proportions,
+// seamless ellipsoid joints, layered tactical jacket/armor, handheld flashlight, and natural procedural animation.
 import { Batch, MAT, rgb, mulc, mix } from './batch';
 import { Stack, type M4 } from './mat';
 
@@ -10,126 +11,213 @@ export interface HumanPose {
   body: string; accent: string; // outfit colours (from the selected skin)
   anim: number; speed: number; grounded: boolean; vz: number; landT: number;
   react: 'none' | 'surprise' | 'fear'; dying: number; won: boolean; now: number;
-  lookYaw?: number; // optional head turn (first/third person)
-  ghost?: boolean; // glowing translucent-looking replay figure
-  hideHead?: boolean; // first person: don't draw the head/hair around the camera
+  lookYaw?: number;
+  turnBank?: number; // subtle lean into turns
+  flashlight?: boolean; // draw tactical flashlight in right hand
+  tensionCol?: [number, number, number]; // diegetic backpack status strip color
+  ghost?: boolean;
+  hideHead?: boolean;
 }
 
-const SKIN_TONES = ['#f1c9a5', '#e0ac86', '#c68b63', '#8d5a3b'];
-const HAIR = ['#2b1d14', '#5a3a22', '#161616', '#8a5a2a'];
-/** scale: whole character height in world units */
+const SKIN_TONES = ['#e8ba94', '#d8a078', '#be825c', '#8b5738'];
+const HAIR = ['#241812', '#472d18', '#15161b', '#6d4520'];
 export const HUMAN_H = 0.98;
 
 export function drawHuman(b: Batch, o: HumanPose, seed = 0) {
-  const bx = (m: M4, w: number, h: number, d: number, c: [number, number, number], mat = 0, em = 0) => (o.ghost ? b.boxM(m, w, h, d, c, MAT.glow, 0.55) : b.boxM(m, w, h, d, c, mat, em));
+  const bx = (m: M4, w: number, h: number, d: number, c: [number, number, number], mat = 0, em = 0) =>
+    o.ghost ? b.boxM(m, w, h, d, c, MAT.glow, 0.7) : b.boxM(m, w, h, d, c, mat, em);
+  const cy = (m: M4, rB: number, rT: number, h: number, segs: number, c: [number, number, number], mat = 0, em = 0) =>
+    o.ghost ? b.cylM(m, rB, rT, h, segs, c, MAT.glow, 0.7) : b.cylM(m, rB, rT, h, segs, c, mat, em);
+  const el = (m: M4, rx: number, ry: number, rz: number, segs: number, rings: number, c: [number, number, number], mat = 0, em = 0) =>
+    o.ghost ? b.ellipsoidM(m, rx, ry, rz, segs, rings, c, MAT.glow, 0.7) : b.ellipsoidM(m, rx, ry, rz, segs, rings, c, mat, em);
+
   const female = o.sex === 'female';
   const skin = rgb(SKIN_TONES[seed % SKIN_TONES.length]);
   const hair = rgb(HAIR[(seed + (female ? 1 : 0)) % HAIR.length]);
-  const shirt = rgb(o.body);
-  const trim = rgb(o.accent);
-  const pants = female ? mulc(mix(rgb('#2a3350'), shirt, 0.12), 1) : mulc(mix(rgb('#2d3340'), trim, 0.25), 1);
-  const shoe = mulc(trim, 0.7);
+  const rawBody = rgb(o.body);
+  const rawAcc = rgb(o.accent);
+  // Ground the outfit colors into rich, cinematic PBR tactical fabrics (never flat glowing pastel!)
+  const jacket = mix(rawBody, rgb('#18212c'), 0.42);
+  const sleeve = mix(rawBody, rgb('#121822'), 0.52);
+  const trim = mix(rawAcc, rgb('#0e141c'), 0.18);
+  const vest = mix(rgb('#161c25'), rawAcc, 0.16);
+  const packCol = rgb('#1b222c');
+  const pants = female ? mix(rgb('#1e2638'), rawBody, 0.12) : mix(rgb('#1c222d'), rawAcc, 0.14);
+  const boot = rgb('#11161d');
+  const glove = rgb('#151b23');
+  const coreCol: [number, number, number] = o.tensionCol ?? [0.31, 0.88, 0.82];
 
-  const moving = o.grounded && o.speed > 0.8;
+  const moving = o.grounded && o.speed > 0.6;
   const run = Math.min(1, o.speed / 4.4);
-  const ph = o.anim * 13;
-  const sw = moving ? Math.sin(ph) * (0.75 * run) : 0; // leg/arm swing
-  const bob = moving ? Math.abs(Math.sin(ph)) * 0.03 * run : Math.sin(o.anim * 2.2) * 0.004;
+  const ph = o.anim * 13.5;
+  const sw = moving ? Math.sin(ph) * (0.82 * run) : 0;
+  const bob = moving ? Math.abs(Math.sin(ph)) * 0.034 * run : Math.sin(o.now * 2.2) * 0.005;
   const air = !o.grounded;
-  const squash = o.landT > 0 ? o.landT / 0.18 : 0;
+  const squash = o.landT > 0 ? Math.sin((o.landT / 0.18) * Math.PI) : 0;
 
   const S = new Stack();
-  S.T(o.x, o.z + bob - squash * 0.04, o.y);
+  S.T(o.x, o.z + bob - squash * 0.045, o.y);
   S.RY(Math.PI / 2 - o.face);
-  const k = HUMAN_H / 0.98; // currently 1
+  const k = HUMAN_H / 0.98;
 
-  // death: topple backwards, sink
-  if (o.dying > 0) { const q = Math.min(1, o.dying * 1.6); S.T(0, 0.1 * q, -0.1 * q); S.RX(-q * 1.45); }
-  // forward lean while running
+  // Death topple
+  if (o.dying > 0) { const q = Math.min(1, o.dying * 1.6); S.T(0, 0.08 * q, -0.1 * q); S.RX(-q * 1.48); }
+
+  // Athletic lean into sprint & bank into turns
   S.push();
-  if (moving) S.RX(0.12 * run);
-  if (air) S.RX(o.vz > 0 ? -0.05 : 0.1);
+  if (o.turnBank) S.RZ(Math.max(-0.22, Math.min(0.22, o.turnBank)));
+  if (moving) S.RX(0.15 * run);
+  if (air) S.RX(o.vz > 0 ? -0.08 : 0.14);
+  if (squash > 0) S.RX(squash * 0.12);
 
   const hipY = 0.46 * k, thigh = 0.22 * k, shin = 0.22 * k;
-  const hipW = female ? 0.075 : 0.065;
-  const shW = female ? 0.135 : 0.175; // shoulder half-width
-  const torsoH = 0.31 * k, torsoD = female ? 0.12 : 0.15;
+  const hipW = female ? 0.072 : 0.068;
+  const shW = female ? 0.132 : 0.158;
+  const torsoH = 0.31 * k, torsoD = female ? 0.128 : 0.152;
 
-  // legs
+  // ---- Articulated legs with rounded knee joints, tactical guards & treaded boots
   for (const side of [-1, 1]) {
-    const a = air ? (side > 0 ? 0.6 : -0.25) * (o.vz > 0 ? 1 : 0.6) : sw * side;
-    const knee = air ? 0.8 : moving ? Math.max(0, -Math.sin(ph) * side) * 0.9 * run + 0.08 : 0.04;
+    const a = air ? (side > 0 ? 0.65 : -0.32) * (o.vz > 0 ? 1 : 0.65) : sw * side;
+    const knee = air ? 0.85 : moving ? Math.max(0, -Math.sin(ph) * side) * 0.95 * run + 0.1 : 0.06;
     S.push().T(side * hipW, hipY, 0).RX(a);
-    S.push().T(0, -thigh / 2, 0); bx(S.m, female ? 0.095 : 0.11, thigh, 0.11, pants, MAT.cloth); S.pop();
-    S.T(0, -thigh, 0).RX(-knee);
-    S.push().T(0, -shin / 2, 0); bx(S.m, 0.085, shin, 0.095, pants, MAT.cloth); S.pop();
-    S.push().T(0, -shin + 0.02, 0.035); bx(S.m, 0.095, 0.05, 0.17, shoe, MAT.cloth); S.pop();
+    S.push().T(0, -thigh / 2, 0); cy(S.m, female ? 0.046 : 0.052, female ? 0.056 : 0.062, thigh, 10, pants, MAT.cloth); S.pop();
+    // Rounded knee joint + armored pad
+    S.T(0, -thigh, 0);
+    el(S.m, 0.046, 0.044, 0.048, 8, 5, pants, MAT.cloth);
+    S.push().T(0, 0, 0.036); el(S.m, 0.036, 0.034, 0.022, 8, 4, vest, MAT.metal); S.pop();
+    S.RX(-knee);
+    S.push().T(0, -shin / 2, 0); cy(S.m, 0.038, 0.046, shin, 10, pants, MAT.cloth); S.pop();
+    // Sculpted combat boot + ankle collar + accent tread
+    S.push().T(0, -shin + 0.035, 0.01); cy(S.m, 0.045, 0.044, 0.075, 10, boot, MAT.metal); S.pop();
+    S.push().T(0, -shin + 0.02, 0.044); el(S.m, 0.046, 0.028, 0.082, 8, 5, boot, MAT.metal); S.pop();
+    S.push().T(0, -shin + 0.005, 0.042); bx(S.m, 0.09, 0.016, 0.155, rgb('#232c38'), MAT.cloth); S.pop();
     S.pop();
   }
-  // pelvis
-  S.push().T(0, hipY + 0.02, 0); bx(S.m, hipW * 2 + (female ? 0.13 : 0.1), 0.09, torsoD, pants, MAT.cloth);
-  S.pop();
-  if (female) { S.push().T(0, hipY - 0.04, 0); bx(S.m, 0.26, 0.1, 0.15, shirt, MAT.cloth); S.pop(); } // jacket hem / flare
 
-  // torso (breathing)
-  const breathe = Math.sin(o.now * (o.react === 'fear' ? 11 : 2.2)) * 0.006;
+  // ---- Pelvis, jacket hem & utility belt
+  S.push().T(0, hipY + 0.02, 0);
+  cy(S.m, female ? 0.12 : 0.118, female ? 0.108 : 0.122, 0.10, 12, pants, MAT.cloth);
+  // Tactical belt + pouches + metallic buckle
+  S.push().T(0, 0.034, 0); cy(S.m, female ? 0.116 : 0.126, female ? 0.116 : 0.126, 0.034, 12, vest, MAT.metal); S.pop();
+  S.push().T(0, 0.034, torsoD * 0.54); bx(S.m, 0.048, 0.036, 0.02, rgb('#8fa2b6'), MAT.metal); S.pop();
+  for (const sd of [-1, 1]) {
+    S.push().T(sd * 0.115, 0.022, -0.015); bx(S.m, 0.038, 0.056, 0.068, packCol, MAT.cloth); S.pop();
+  }
+  S.pop();
+  if (female) {
+    S.push().T(0, hipY - 0.02, 0); cy(S.m, 0.138, 0.112, 0.10, 12, jacket, MAT.cloth); S.pop();
+  }
+
+  // ---- Sculpted torso + layered tactical jacket & shoulder yoke
+  const breathe = Math.sin(o.now * (o.react === 'fear' ? 11 : 2.2)) * 0.004;
   S.T(0, hipY + 0.06, 0);
-  if (o.react === 'fear') S.RX(0.12);
-  S.push().T(0, torsoH / 2, 0); bx(S.m, shW * 2 + 0.02 + breathe, torsoH, torsoD, shirt, MAT.cloth);
-  // jacket stripe / collar accent
-  S.push().T(0, 0, torsoD / 2 + 0.004); bx(S.m, 0.035, torsoH * 0.96, 0.006, trim, MAT.cloth); S.pop();
+  if (o.react === 'fear') S.RX(0.14);
+  if (moving) S.RY(Math.sin(ph) * 0.08 * run); // natural athletic torso counter-twist
+  S.push().T(0, torsoH / 2, 0);
+  // Tapered athletic torso
+  cy(S.m, female ? 0.106 : 0.12, female ? 0.136 : 0.162 + breathe, torsoH, 12, jacket, MAT.cloth);
+  // Broad sculpted shoulder yoke bridging torso seamlessly into deltoids (eliminates gaps!)
+  S.push().T(0, torsoH * 0.36, 0); el(S.m, shW + 0.018, 0.068, torsoD * 0.54, 12, 6, jacket, MAT.cloth); S.pop();
+  // Tailored curved tactical vest hugging the torso seamlessly (zero flat-box clipping!)
+  S.push().T(0, -0.005, 0);
+  cy(S.m, female ? 0.114 : 0.128, female ? 0.140 : 0.164, torsoH * 0.64, 12, vest, MAT.metal);
+  S.push().T(0, 0.015, female ? 0.132 : 0.156).RX(female ? 0.08 : 0.11);
+  bx(S.m, 0.024, torsoH * 0.56, 0.014, trim, MAT.cloth);
+  S.push().T(0, 0.045, 0.006); bx(S.m, 0.052, 0.014, 0.010, coreCol, MAT.glow, 1.0); S.pop();
   S.pop();
-  // backpack with glowing tension lantern is added by the renderer (tension colour)
-  S.push().T(0, torsoH * 0.55, -torsoD / 2 - 0.045); bx(S.m, female ? 0.16 : 0.2, 0.2, 0.08, mulc(trim, 1.1), MAT.cloth); S.pop();
+  S.pop();
+  // Standing tactical jacket collar
+  S.push().T(0, torsoH / 2 + 0.012, -0.008); cy(S.m, 0.086, 0.092, 0.05, 12, vest, MAT.cloth); S.pop();
+  S.pop();
 
-  // arms
+  // ---- Low-profile matte-carbon tactical backpack + subtle diegetic tension status LED bar
+  S.push().T(0, torsoH * 0.52, -torsoD * 0.52 - 0.042);
+  bx(S.m, female ? 0.175 : 0.205, 0.22, 0.082, packCol, MAT.cloth);
+  S.push().T(0, 0.095, 0); el(S.m, female ? 0.086 : 0.10, 0.036, 0.04, 10, 5, packCol, MAT.cloth); S.pop();
+  S.push().T(0, -0.045, -0.044); bx(S.m, female ? 0.13 : 0.155, 0.085, 0.022, vest, MAT.metal); S.pop();
+  // Sleek recessed horizontal LED tension indicator bar (tasteful glow, no oversized white blob!)
+  S.push().T(0, 0.048, -0.043); bx(S.m, 0.11, 0.026, 0.012, rgb('#0b0f14'), MAT.metal); S.pop();
+  S.push().T(0, 0.048, -0.049); bx(S.m, 0.088, 0.014, 0.008, coreCol, MAT.glow, 1.15); S.pop();
+  // Shoulder harness straps wrapping cleanly over the yoke
+  for (const sd of [-1, 1]) {
+    S.push().T(sd * 0.068, 0.105, 0.062); bx(S.m, 0.028, 0.028, 0.13, rgb('#10151c'), MAT.cloth); S.pop();
+  }
+  S.pop();
+
+  // ---- Seamless articulated arms with ellipsoid deltoids, elbows, cuffs & handheld flashlight
   const surprised = o.react === 'surprise' || o.won;
   const afraid = o.react === 'fear';
   for (const side of [-1, 1]) {
-    let a = moving ? -sw * side * 1.0 : Math.sin(o.now * 1.6 + side) * 0.03;
-    let spread = 0.08;
-    let elbow = moving ? 0.5 + Math.max(0, Math.sin(ph) * side) * 0.4 : 0.1;
-    if (air) { a = -0.9 * (o.vz > 0 ? 1.4 : 0.8); spread = 0.5; elbow = 0.3; }
-    if (surprised) { a = -2.7; spread = 0.35; elbow = 0.15; }
-    if (afraid) { a = -1.4; spread = -0.15; elbow = 1.7; }
-    S.push().T(side * (shW + 0.03), torsoH - 0.03, 0).RZ(-side * spread).RX(a);
+    const holdsLight = !!o.flashlight && side === -1 && !surprised && !afraid && o.dying <= 0;
+    let a = holdsLight ? -0.78 : (moving ? -sw * side * 1.02 : Math.sin(o.now * 1.6 + side) * 0.035);
+    let spread = holdsLight ? 0.05 : 0.08;
+    let elbow = holdsLight ? 0.68 : (moving ? 0.55 + Math.max(0, Math.sin(ph) * side) * 0.45 : 0.22);
+    if (air && !holdsLight) { a = -0.92 * (o.vz > 0 ? 1.3 : 0.8); spread = 0.45; elbow = 0.34; }
+    if (surprised) { a = -2.65; spread = 0.34; elbow = 0.15; }
+    if (afraid) { a = -1.45; spread = -0.14; elbow = 1.72; }
+    // Anchor inside the shoulder yoke so zero gap is visible from any angle!
+    S.push().T(side * (shW - 0.006), torsoH - 0.032, 0).RZ(-side * spread).RX(a);
+    // Smooth rounded deltoid shoulder pad
+    el(S.m, 0.052, 0.052, 0.052, 10, 6, vest, MAT.cloth);
     const ua = 0.17 * k, fa = 0.16 * k;
-    S.push().T(0, -ua / 2, 0); bx(S.m, 0.07, ua, 0.075, shirt, MAT.cloth); S.pop();
-    S.T(0, -ua, 0).RX(-elbow);
-    S.push().T(0, -fa / 2, 0); bx(S.m, 0.062, fa, 0.065, female ? skin : shirt, female ? MAT.skin : MAT.cloth); S.pop();
-    S.push().T(0, -fa - 0.02, 0); bx(S.m, 0.06, 0.06, 0.06, skin, MAT.skin); S.pop();
+    S.push().T(0, -ua / 2, 0); cy(S.m, 0.036, 0.044, ua, 10, sleeve, MAT.cloth); S.pop();
+    // Accent arm-band stripe
+    S.push().T(0, -ua * 0.38, 0); cy(S.m, 0.042, 0.043, 0.028, 10, trim, MAT.cloth); S.pop();
+    // Smooth elbow joint
+    S.T(0, -ua, 0);
+    el(S.m, 0.035, 0.035, 0.035, 8, 5, sleeve, MAT.cloth);
+    S.RX(-elbow);
+    S.push().T(0, -fa / 2, 0); cy(S.m, 0.030, 0.035, fa, 10, female ? skin : sleeve, female ? MAT.skin : MAT.cloth); S.pop();
+    // Sculpted gloved hand
+    S.push().T(0, -fa - 0.022, 0.006); el(S.m, 0.029, 0.036, 0.032, 8, 5, glove, MAT.cloth); S.pop();
+    // Handheld tactical flashlight with metallic bezel & warm bright lens
+    if (holdsLight && !o.ghost) {
+      S.push().T(0, -fa - 0.026, 0.058).RX(Math.PI / 2);
+      b.cylM(S.m, 0.017, 0.023, 0.135, 10, rgb('#182028'), MAT.metal);
+      S.T(0, 0.072, 0);
+      b.cylM(S.m, 0.021, 0.021, 0.014, 10, [1.0, 0.95, 0.82], MAT.glow, 1.9);
+      S.pop();
+    }
     S.pop();
   }
 
-  // head
+  // ---- Smooth sculpted human head (ellipsoid cranium + jaw + contoured layered hair)
   if (!o.hideHead) {
-    S.T(0, torsoH + 0.035, 0);
+    S.T(0, torsoH + 0.032, 0);
     if (o.lookYaw) S.RY(o.lookYaw);
-    if (surprised) S.RX(-0.25); else if (afraid) S.RX(0.15); else if (o.dying > 0) S.RX(-0.3);
-    S.push().T(0, 0.025, 0); bx(S.m, 0.055, 0.05, 0.055, skin, MAT.skin); S.pop(); // neck
-    S.T(0, 0.12, 0);
-    const hs = female ? 0.15 : 0.165;
-    bx(S.m, hs, hs * 1.08, hs * 1.02, skin, MAT.skin);
-    // face: eyes + brows + mouth (front = +Z)
-    const eyeY = 0.012, ez = hs * 0.51;
-    const open = o.dying > 0 ? 0.01 : (Math.floor(o.now * 1.3 + seed) % 5 === 0 && (o.now * 1.3) % 1 < 0.1) ? 0.006 : surprised ? 0.034 : afraid ? 0.03 : 0.022;
-    for (const side of [-1, 1]) {
-      S.push().T(side * 0.036, eyeY, ez); bx(S.m, 0.03, open + 0.004, 0.006, rgb('#f6f6f6'), MAT.glow, 0.2);
-      S.T(0, 0, 0.004); bx(S.m, 0.014, Math.min(open, 0.02), 0.006, rgb('#1a1410'), MAT.glow, 0.0); S.pop();
-      S.push().T(side * 0.036, eyeY + 0.03 + (afraid || surprised ? 0.012 : 0), ez);
-      S.RZ(afraid ? -side * 0.35 : 0); bx(S.m, 0.036, 0.007, 0.006, hair, MAT.glow); S.pop();
+    if (surprised) S.RX(-0.22); else if (afraid) S.RX(0.15); else if (o.dying > 0) S.RX(-0.3);
+    // Neck
+    S.push().T(0, 0.028, 0); cy(S.m, 0.036, 0.033, 0.058, 10, skin, MAT.skin); S.pop();
+    S.T(0, 0.128, 0.004);
+    const hs = female ? 0.146 : 0.158;
+    // Smooth organic cranium & chin (UV ellipsoid — zero blocky corners!)
+    el(S.m, hs * 0.50, hs * 0.58, hs * 0.54, 12, 8, skin, MAT.skin);
+    // Ears
+    for (const sd of [-1, 1]) {
+      S.push().T(sd * hs * 0.49, -0.005, -0.005); el(S.m, 0.014, 0.024, 0.018, 6, 4, skin, MAT.skin); S.pop();
     }
-    S.push().T(0, -0.045, ez); bx(S.m, surprised ? 0.026 : afraid ? 0.04 : 0.036, surprised ? 0.03 : 0.008, 0.006, rgb(female ? '#a8434d' : '#6a3a34'), MAT.glow); S.pop();
-    // hair
-    S.push().T(0, hs * 0.5, -0.004); bx(S.m, hs * 1.06, hs * 0.26, hs * 1.08, hair, MAT.cloth); S.pop();
+    // Expressive face features contoured cleanly into cranium (front = +Z)
+    const eyeY = 0.008, ez = hs * 0.49;
+    const open = o.dying > 0 ? 0.007 : (Math.floor(o.now * 1.3 + seed) % 5 === 0 && (o.now * 1.3) % 1 < 0.1) ? 0.005 : surprised ? 0.024 : afraid ? 0.022 : 0.016;
+    // Subtle nose bridge
+    S.push().T(0, -0.010, hs * 0.54); el(S.m, 0.011, 0.017, 0.012, 6, 4, skin, MAT.skin); S.pop();
+    for (const side of [-1, 1]) {
+      S.push().T(side * 0.028, eyeY, ez); el(S.m, 0.014, open * 0.6 + 0.004, 0.007, 6, 4, rgb('#eef3fa'), MAT.glow, 0.15);
+      S.T(0, 0, 0.005); el(S.m, 0.008, Math.min(open * 0.52, 0.009), 0.005, 6, 4, rgb('#141820'), MAT.generic, 0); S.pop();
+      S.push().T(side * 0.028, eyeY + 0.021 + (afraid || surprised ? 0.008 : 0), ez + 0.004);
+      S.RZ(afraid ? -side * 0.34 : 0); bx(S.m, 0.028, 0.006, 0.007, hair, MAT.cloth); S.pop();
+    }
+    S.push().T(0, -0.038, ez * 0.96); bx(S.m, surprised ? 0.018 : afraid ? 0.030 : 0.024, surprised ? 0.018 : 0.006, 0.007, rgb(female ? '#a4444d' : '#6c3e36'), MAT.cloth); S.pop();
+    // Contoured rounded hair crown + back volume (looks super natural from 3rd-person behind!)
+    S.push().T(0, hs * 0.18, -hs * 0.08); el(S.m, hs * 0.54, hs * 0.48, hs * 0.56, 12, 7, hair, MAT.cloth); S.pop();
+    S.push().T(0, hs * 0.34, hs * 0.06); el(S.m, hs * 0.48, hs * 0.26, hs * 0.44, 10, 5, hair, MAT.cloth); S.pop();
     if (female) {
-      S.push().T(0, -0.01, -hs * 0.5 - 0.01); bx(S.m, hs * 1.04, hs * 1.0, 0.04, hair, MAT.cloth); S.pop();
-      const sway = Math.sin(o.now * 3 + o.anim * 6) * 0.3 * (moving ? 1 : 0.2);
-      S.push().T(0, -0.01, -hs * 0.55).RX(0.4 + (moving ? 0.5 * run : 0) + sway * 0.2).RY(sway * 0.5);
-      S.T(0, -0.07, -0.01); bx(S.m, 0.05, 0.16, 0.05, hair, MAT.cloth); S.pop();
+      S.push().T(0, -0.015, -hs * 0.34); el(S.m, hs * 0.48, hs * 0.42, hs * 0.26, 10, 6, hair, MAT.cloth); S.pop();
+      const sway = Math.sin(o.now * 3.2 + o.anim * 6.5) * 0.28 * (moving ? 1 : 0.2);
+      S.push().T(0, 0.0, -hs * 0.54).RX(0.38 + (moving ? 0.55 * run : 0) + sway * 0.2).RY(sway * 0.45);
+      S.T(0, -0.09, -0.015); cy(S.m, 0.018, 0.038, 0.20, 10, hair, MAT.cloth); S.pop();
     } else {
-      S.push().T(0, hs * 0.1, -hs * 0.5 + 0.005); bx(S.m, hs * 1.04, hs * 0.5, 0.03, hair, MAT.cloth); S.pop();
-      for (const side of [-1, 1]) { S.push().T(side * hs * 0.51, hs * 0.18, 0); bx(S.m, 0.014, hs * 0.4, hs * 0.7, hair, MAT.cloth); S.pop(); }
+      S.push().T(0, 0.01, -hs * 0.30); el(S.m, hs * 0.50, hs * 0.34, hs * 0.28, 10, 5, hair, MAT.cloth); S.pop();
     }
   }
   S.pop();

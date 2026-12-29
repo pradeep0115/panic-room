@@ -6,38 +6,148 @@ import { SKINS } from '../../systems/achievements/achievements';
 import { Btn, Runner, Screen, Stars, TokenBar, fmtTime } from '../components/ui';
 import { AVATARS } from './Boot';
 
-/** Animated atmospheric backdrop: fog, particles, flickering light, a far door and a lurking figure. */
+/** Animated atmospheric backdrop: HiDPI volumetric corridor, wet floor reflections, flickering emergency beacon and drifting dust motes. */
 export function Backdrop({ reduced }: { reduced: boolean }) {
   const ref = useRef(null as HTMLCanvasElement | null);
   useEffect(() => {
     const cv = ref.current!; const ctx = cv.getContext('2d')!; let raf = 0; let W = 0, H = 0;
-    const parts = Array.from({ length: 50 }, () => ({ x: Math.random(), y: Math.random(), s: 0.4 + Math.random() * 1.4, v: 0.01 + Math.random() * 0.03 }));
-    const fit = () => { const d = Math.min(devicePixelRatio || 1, 1.5); W = cv.clientWidth; H = cv.clientHeight; cv.width = W * d; cv.height = H * d; ctx.setTransform(d, 0, 0, d, 0, 0); };
+    const parts = Array.from({ length: 90 }, () => ({
+      x: Math.random(), y: Math.random(), z: 0.3 + Math.random() * 0.9,
+      s: 0.6 + Math.random() * 1.8, vx: (Math.random() - 0.5) * 0.008, vy: -(0.008 + Math.random() * 0.025),
+      warm: Math.random() < 0.32,
+    }));
+    const fit = () => {
+      const d = Math.min(devicePixelRatio || 1, 2.5);
+      W = cv.clientWidth; H = cv.clientHeight;
+      cv.width = Math.max(1, Math.round(W * d)); cv.height = Math.max(1, Math.round(H * d));
+      ctx.setTransform(d, 0, 0, d, 0, 0);
+    };
     fit(); addEventListener('resize', fit);
     const loop = (ms: number) => {
       const t = ms / 1000; raf = requestAnimationFrame(loop);
-      ctx.fillStyle = '#05070b'; ctx.fillRect(0, 0, W, H);
-      // corridor floor perspective lines
-      const vx = W * 0.72, vy = H * 0.5;
-      ctx.strokeStyle = 'rgba(79,224,208,0.07)'; ctx.lineWidth = 1;
-      for (let i = -8; i <= 8; i++) { ctx.beginPath(); ctx.moveTo(vx, vy); ctx.lineTo(vx + i * W * 0.2, H); ctx.stroke(); }
-      for (let i = 1; i < 8; i++) { const y = vy + (H - vy) * Math.pow(i / 8, 2); ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
-      // flickering light + distant door
-      const f = reduced ? 0.8 : (Math.sin(t * 23) * Math.sin(t * 7.3) > 0.82 ? 0.25 : 0.85 + Math.sin(t * 2) * 0.1);
-      const g = ctx.createRadialGradient(vx, vy, 0, vx, vy, H * 0.7); g.addColorStop(0, `rgba(255,70,80,${0.28 * f})`); g.addColorStop(1, 'rgba(255,70,80,0)');
-      ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
-      const dw = H * 0.12, dh = H * 0.22; ctx.fillStyle = '#0b0f15'; ctx.fillRect(vx - dw / 2, vy - dh, dw, dh);
-      ctx.fillStyle = `rgba(255,90,100,${0.7 * f})`; ctx.fillRect(vx - dw / 2 + 4, vy - dh + 4, dw - 8, 3);
-      ctx.fillStyle = `rgba(255,200,200,${0.15 * f})`; ctx.fillRect(vx - 2, vy - dh + 10, 4, dh - 10);
-      // lurking figure
-      const fx = W * 0.58 + Math.sin(t * 0.4) * 6, fy = vy + 6;
-      ctx.fillStyle = '#020305'; ctx.beginPath(); ctx.ellipse(fx, fy - 20, 9, 20, 0, 0, 7); ctx.fill(); ctx.beginPath(); ctx.arc(fx, fy - 46, 8, 0, 7); ctx.fill();
-      ctx.fillStyle = `rgba(79,224,208,${0.5 + 0.5 * Math.sin(t * 3)})`; ctx.fillRect(fx - 5, fy - 48, 3, 3); ctx.fillRect(fx + 2, fy - 48, 3, 3);
-      // particles
-      for (const p of parts) { p.y -= p.v * 0.016; if (p.y < 0) { p.y = 1; p.x = Math.random(); } ctx.fillStyle = 'rgba(180,220,230,0.35)'; ctx.fillRect(p.x * W, p.y * H, p.s, p.s); }
-      // fog
-      const fog = ctx.createLinearGradient(0, H * 0.4, 0, H); fog.addColorStop(0, 'rgba(120,150,170,0)'); fog.addColorStop(1, `rgba(120,150,170,${0.13 + Math.sin(t * 0.5) * 0.03})`);
-      ctx.fillStyle = fog; ctx.fillRect(0, H * 0.4, W, H * 0.6);
+      if (W < 2 || H < 2) return;
+      const vx = W * 0.68, vy = H * 0.48;
+      // deep cold facility ambient background
+      const bg = ctx.createRadialGradient(vx, vy, H * 0.02, vx, vy, Math.max(W, H) * 0.85);
+      bg.addColorStop(0, '#131d28'); bg.addColorStop(0.45, '#090e16'); bg.addColorStop(1, '#030509');
+      ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+
+      const f = reduced ? 0.88 : (Math.sin(t * 23) * Math.sin(t * 7.3) > 0.84 ? 0.32 : 0.88 + Math.sin(t * 2.1) * 0.09);
+      const pulse = reduced ? 0.9 : 0.85 + Math.sin(t * 1.6) * 0.15;
+
+      // architectural perspective ribs (corridor walls + ceiling bulkheads)
+      for (let i = 1; i <= 7; i++) {
+        const k = Math.pow(i / 7, 2.15);
+        const rw = W * (0.1 + 1.05 * k), rh = H * (0.16 + 0.95 * k);
+        const x0 = vx - rw * 0.56, y0 = vy - rh * 0.52;
+        ctx.strokeStyle = `rgba(79,224,208,${0.03 + 0.07 * (1 - k)})`;
+        ctx.lineWidth = 1 + k * 2.2;
+        ctx.strokeRect(x0, y0, rw, rh);
+        // recessed ceiling light strip inside each bulkhead bay
+        const lw = rw * 0.28, ly = y0 + 2;
+        const glowA = (0.08 + 0.14 * (1 - k)) * (i % 2 === 0 ? f : pulse);
+        ctx.fillStyle = i <= 2 ? `rgba(255,95,105,${glowA * 2.2})` : `rgba(110,235,225,${glowA * 1.6})`;
+        ctx.fillRect(vx - lw * 0.5, ly, lw, Math.max(1.5, 4 * k));
+      }
+
+      // floor tile perspective seams
+      ctx.strokeStyle = 'rgba(79,224,208,0.065)'; ctx.lineWidth = 1;
+      for (let i = -9; i <= 9; i++) {
+        ctx.beginPath(); ctx.moveTo(vx, vy); ctx.lineTo(vx + i * W * 0.18, H); ctx.stroke();
+      }
+      for (let i = 1; i < 9; i++) {
+        const y = vy + (H - vy) * Math.pow(i / 9, 2.1);
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+      }
+
+      // volumetric overhead light shafts (additive atmospheric cones)
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const shaft = ctx.createLinearGradient(vx, vy - H * 0.42, vx, H);
+      shaft.addColorStop(0, `rgba(90,230,220,${0.14 * pulse})`);
+      shaft.addColorStop(0.5, `rgba(40,140,150,${0.05 * pulse})`);
+      shaft.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = shaft;
+      ctx.beginPath();
+      ctx.moveTo(vx - W * 0.08, vy - H * 0.42); ctx.lineTo(vx + W * 0.08, vy - H * 0.42);
+      ctx.lineTo(vx + W * 0.36, H); ctx.lineTo(vx - W * 0.36, H); ctx.closePath(); ctx.fill();
+
+      // red emergency portal halo
+      const halo = ctx.createRadialGradient(vx, vy, 2, vx, vy, H * 0.52);
+      halo.addColorStop(0, `rgba(255,80,95,${0.42 * f})`);
+      halo.addColorStop(0.35, `rgba(255,40,65,${0.14 * f})`);
+      halo.addColorStop(1, 'rgba(255,30,50,0)');
+      ctx.fillStyle = halo; ctx.fillRect(0, 0, W, H);
+      ctx.restore();
+
+      // armored exit archway at corridor vanishing point
+      const dw = H * 0.13, dh = H * 0.25;
+      const dx = vx - dw / 2, dy = vy - dh * 0.88;
+      ctx.fillStyle = '#070a10'; ctx.fillRect(dx - 5, dy - 6, dw + 10, dh + 6);
+      ctx.strokeStyle = `rgba(255,95,110,${0.75 * f})`; ctx.lineWidth = 2;
+      ctx.strokeRect(dx, dy, dw, dh);
+      // inner glowing energy membrane
+      const pGrad = ctx.createLinearGradient(dx, dy, dx, dy + dh);
+      pGrad.addColorStop(0, `rgba(255,120,130,${0.32 * f})`);
+      pGrad.addColorStop(0.5, `rgba(79,224,208,${0.16 * pulse})`);
+      pGrad.addColorStop(1, `rgba(255,60,80,${0.25 * f})`);
+      ctx.fillStyle = pGrad; ctx.fillRect(dx + 3, dy + 3, dw - 6, dh - 6);
+      // overhead red beacon bar
+      ctx.fillStyle = `rgba(255,110,120,${0.95 * f})`;
+      ctx.fillRect(dx + 6, dy - 4, dw - 12, 3);
+
+      // wet concrete floor reflection of the glowing exit archway
+      const refG = ctx.createLinearGradient(vx, vy + dh * 0.12, vx, H);
+      refG.addColorStop(0, `rgba(255,80,95,${0.28 * f})`);
+      refG.addColorStop(0.45, `rgba(79,224,208,${0.08 * pulse})`);
+      refG.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = refG;
+      ctx.beginPath();
+      ctx.moveTo(dx, vy + dh * 0.12); ctx.lineTo(dx + dw, vy + dh * 0.12);
+      ctx.lineTo(vx + dw * 2.1, H); ctx.lineTo(vx - dw * 2.1, H); ctx.closePath(); ctx.fill();
+
+      // distant backlit human silhouette standing off-center in the mist
+      const sx = W * 0.56 + Math.sin(t * 0.35) * 4, sy = vy + dh * 0.18;
+      const sc = H / 720;
+      ctx.fillStyle = '#030508';
+      // legs in wide athletic stance
+      ctx.beginPath();
+      ctx.moveTo(sx - 9 * sc, sy); ctx.lineTo(sx - 6 * sc, sy - 27 * sc); ctx.lineTo(sx - 1 * sc, sy - 27 * sc); ctx.lineTo(sx - 3 * sc, sy); ctx.closePath(); ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(sx + 9 * sc, sy); ctx.lineTo(sx + 6 * sc, sy - 27 * sc); ctx.lineTo(sx + 1 * sc, sy - 27 * sc); ctx.lineTo(sx + 3 * sc, sy); ctx.closePath(); ctx.fill();
+      // broad-shouldered jacket torso & hanging arms
+      ctx.beginPath();
+      ctx.moveTo(sx - 9 * sc, sy - 25 * sc);
+      ctx.lineTo(sx - 14 * sc, sy - 46 * sc);
+      ctx.quadraticCurveTo(sx, sy - 54 * sc, sx + 14 * sc, sy - 46 * sc);
+      ctx.lineTo(sx + 9 * sc, sy - 25 * sc);
+      ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.arc(sx, sy - 57 * sc, 6.8 * sc, 0, Math.PI * 2); ctx.fill();
+      // subtle rim light on shoulder & helmet visor glint
+      ctx.strokeStyle = `rgba(255,110,120,${0.4 * f})`; ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.moveTo(sx + 4 * sc, sy - 63 * sc); ctx.quadraticCurveTo(sx + 13 * sc, sy - 51 * sc, sx + 13 * sc, sy - 28 * sc); ctx.stroke();
+      ctx.fillStyle = `rgba(79,224,208,${0.65 + 0.35 * Math.sin(t * 2.4)})`;
+      ctx.fillRect(sx - 4 * sc, sy - 58.5 * sc, 8 * sc, 1.8 * sc);
+
+      // drifting volumetric dust motes & warm embers
+      for (const p of parts) {
+        p.x += p.vx * 0.016; p.y += p.vy * 0.016 * p.z;
+        if (p.y < -0.02) { p.y = 1.02; p.x = Math.random(); }
+        if (p.x < -0.02) p.x = 1.02; if (p.x > 1.02) p.x = -0.02;
+        const alpha = (0.18 + 0.35 * p.z) * (0.7 + 0.3 * Math.sin(t * 3 + p.x * 20));
+        ctx.fillStyle = p.warm ? `rgba(255,150,120,${alpha})` : `rgba(170,235,240,${alpha})`;
+        ctx.beginPath(); ctx.arc(p.x * W, p.y * H, p.s * p.z, 0, Math.PI * 2); ctx.fill();
+      }
+
+      // atmospheric floor fog + cinema vignette
+      const fog = ctx.createLinearGradient(0, H * 0.45, 0, H);
+      fog.addColorStop(0, 'rgba(18,32,44,0)');
+      fog.addColorStop(1, `rgba(14,26,36,${0.48 + Math.sin(t * 0.4) * 0.05})`);
+      ctx.fillStyle = fog; ctx.fillRect(0, H * 0.45, W, H * 0.55);
+
+      const vig = ctx.createRadialGradient(W * 0.5, H * 0.5, Math.min(W, H) * 0.35, W * 0.5, H * 0.5, Math.max(W, H) * 0.72);
+      vig.addColorStop(0, 'rgba(0,0,0,0)'); vig.addColorStop(1, 'rgba(2,4,8,0.62)');
+      ctx.fillStyle = vig; ctx.fillRect(0, 0, W, H);
     };
     raf = requestAnimationFrame(loop);
     return () => { cancelAnimationFrame(raf); removeEventListener('resize', fit); };
