@@ -56,6 +56,17 @@ export interface Deco {
   v?: number;
 }
 
+export interface HouseDef {
+  id: string;
+  name: string;
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  doorX: number;
+  doorY: number;
+}
+
 export interface LevelDef {
   id: string;
   world: string;
@@ -71,6 +82,8 @@ export interface LevelDef {
   rows: string[];
   /** visual set-dressing */
   deco?: Deco[];
+  /** Named enterable houses/wings inside the compound for exploration tracking & porch lighting */
+  houses?: HouseDef[];
   clues: string[];
   traps: TrapDef[];
   panic?: PanicDef;

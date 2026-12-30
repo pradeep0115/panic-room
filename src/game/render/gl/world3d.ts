@@ -24,8 +24,8 @@ export function buildStatic(
   pal: { floor: string; floor2: string; wall: string; accent: string; danger: string },
   biome?: BiomeDef,
 ): WorldMesh {
-  const b = new Batch(120000);
-  const ceil = new Batch(18000);
+  const b = new Batch(220000);
+  const ceil = new Batch(36000);
   const lights: LightDef[] = [];
   const W = sim.w, H = sim.h;
   const floorA = biome ? rgb(biome.floorA) : rgb(pal.floor);
@@ -54,6 +54,17 @@ export function buildStatic(
   b.box(-40, -9, -40, W + 80, 0.2, H + 80, [0.008, 0.01, 0.016], MAT.generic);
 
   for (const d of sim.level.deco ?? []) emitDeco(b, ceil, sim, d, lights, pal, biome);
+
+  // Warm atmospheric doorway beacons & threshold sills on every enterable House in the compound!
+  for (const h of sim.houses) {
+    const col = biome ? rgb(biome.accent) : rgb(pal.accent);
+    b.box(h.doorX - 0.88, 0.008, h.doorY - 0.12, 1.76, 0.014, 0.24, rgb('#18202a'), MAT.metal);
+    b.box(h.doorX - 0.72, 0.018, h.doorY - 0.04, 1.44, 0.008, 0.08, col, MAT.glow, 0.85);
+    // Overhead house-number lantern bar above the 2-tile doorway
+    b.box(h.doorX - 0.95, WALL_H - 0.08, h.doorY - 0.16, 1.9, 0.12, 0.32, rgb('#141a22'), MAT.metal);
+    b.box(h.doorX - 0.56, WALL_H - 0.095, h.doorY - 0.08, 1.12, 0.035, 0.16, col, MAT.glow, 1.45);
+    lights.push({ x: h.doorX, y: WALL_H - 0.2, z: h.doorY, r: 5.4, col: [col[0] * 1.15, col[1] * 1.15, col[2] * 1.15], mode: 1, kind: 'lamp' });
+  }
   return { batch: b, ceil, lights };
 }
 

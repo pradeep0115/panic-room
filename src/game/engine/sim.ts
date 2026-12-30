@@ -21,7 +21,8 @@ export type SimEvent =
   | { t: 'nearmiss'; combo: number; points: number; label: string }
   | { t: 'emp'; hits: number; stalkerHit: boolean }
   | { t: 'scare'; kind: 'warp' | 'stalker' }
-  | { t: 'overseer'; trigger: 'fake' | 'reverse' | 'panic' | 'camera' | 'stalker' | 'emp' | 'emp_stalker' | 'nearmiss' | 'mine' | 'warp' | 'overdrive' | 'anomaly' }
+  | { t: 'house'; name: string; visited: number; total: number }
+  | { t: 'overseer'; trigger: 'fake' | 'reverse' | 'panic' | 'camera' | 'stalker' | 'emp' | 'emp_stalker' | 'nearmiss' | 'mine' | 'warp' | 'overdrive' | 'anomaly' | 'hide' | 'house' | 'stalker_search' }
   | { t: 'died'; cause: string }
   | { t: 'won' }
   | { t: 'collect' }
@@ -56,12 +57,15 @@ export interface JumpPadRT { x: number; y: number; cd: number }
 export interface BoostPadRT { x: number; y: number; dx: number; dy: number; yaw: number; cd: number }
 export interface WarpPadRT { x: number; y: number; toX: number; toY: number; color: string; pair: number; revealed: boolean }
 export interface MineRT { x: number; y: number; state: 'idle' | 'armed' | 'blown'; t: number; beepIdx: number }
-export type AnomalyKind = 'none' | 'lowgrav' | 'hyperspeed' | 'blackout' | 'glitch';
+export interface SafeSpotRT { id: number; x: number; y: number; yaw: number; occupied: boolean; houseName?: string }
+export interface HouseRT { id: string; name: string; x0: number; y0: number; x1: number; y1: number; doorX: number; doorY: number; visited: boolean }
+export type AnomalyKind = 'none' | 'lowgrav' | 'hyperspeed' | 'blackout' | 'glitch' | 'bloodmoon' | 'phantom';
 
 export interface StalkerRT {
   x: number; y: number; yaw: number;
-  state: 'patrol' | 'alert' | 'chase';
+  state: 'patrol' | 'alert' | 'chase' | 'search';
   alertT: number; lostT: number; stunT: number; anim: number; stepDist: number;
+  searchX: number; searchY: number; searchT: number; stuckT: number; bangCd: number;
   waypoints: { x: number; y: number }[];
   wpIdx: number;
   spawnX: number; spawnY: number;
@@ -132,6 +136,7 @@ export interface Sim {
     dashT: number; dashCd: number; dashX: number; dashY: number; dashesUsed: number;
     empCd: number; empUsed: number; afterimageCd: number;
     boostT: number; boostX: number; boostY: number; warpCd: number;
+    hiding: boolean; hideSpotId: number; hideT: number; hideExitX: number; hideExitY: number; hideGraceT: number;
   };
   phase: Phase;
   phaseT: number;
@@ -151,6 +156,10 @@ export interface Sim {
   boosts: BoostPadRT[];
   warps: WarpPadRT[];
   mines: MineRT[];
+  safeSpots: SafeSpotRT[];
+  houses: HouseRT[];
+  currentHouse: string;
+  housesVisited: number;
   chaosEnabled: boolean;
   anomaly: { kind: AnomalyKind; t: number; nextAt: number; label: string; count: number };
   overdriveT: number;
@@ -217,11 +226,15 @@ export function createSim(level: LevelDef, opts?: SimOpts): Sim {
   }
   const s: Sim = {
     level, w, h, cells, start, exits, shards, clues, panels,
-    player: { x: start.x, y: start.y, z: 0, vx: 0, vy: 0, vz: 0, grounded: true, coyote: 0, jumpBuf: 0, jumpHeld: false, face: 0, anim: 0, landT: 0, stepDist: 0, react: 'none', reactT: 0, airT: 0, wallX: false, wallY: false, dashT: 0, dashCd: 0, dashX: 1, dashY: 0, dashesUsed: 0, empCd: 0, empUsed: 0, afterimageCd: 0, boostT: 0, boostX: 1, boostY: 0, warpCd: 0 },
+    player: { x: start.x, y: start.y, z: 0, vx: 0, vy: 0, vz: 0, grounded: true, coyote: 0, jumpBuf: 0, jumpHeld: false, face: 0, anim: 0, landT: 0, stepDist: 0, react: 'none', reactT: 0, airT: 0, wallX: false, wallY: false, dashT: 0, dashCd: 0, dashX: 1, dashY: 0, dashesUsed: 0, empCd: 0, empUsed: 0, afterimageCd: 0, boostT: 0, boostX: 1, boostY: 0, warpCd: 0, hiding: false, hideSpotId: -1, hideT: 0, hideExitX: start.x, hideExitY: start.y, hideGraceT: 0 },
     phase: 'ready', phaseT: 0, clock: 0, trapTime: 0, time: 0, deaths: 0, lastCause: '', survivalBest: 0,
     lasers: [], blades: [], plates: [], fakes,
     stalker: null, cams: [],
     jumpPads: [], boosts: [], warps: [], mines: [],
+    safeSpots: [],
+    houses: (level.houses ?? []).map((ho) => ({ ...ho, visited: false })),
+    currentHouse: '',
+    housesVisited: 0,
     chaosEnabled: !!opts?.enableChaos,
     anomaly: { kind: 'none', t: 0, nextAt: 13.5, label: '', count: 0 },
     overdriveT: 0,
@@ -246,6 +259,7 @@ export function createSim(level: LevelDef, opts?: SimOpts): Sim {
   if (opts?.enableStalker) s.stalker = buildStalker(s);
   if (opts?.enableCams) s.cams = buildSecCams(s);
   if (opts?.enableGadgets || opts?.enableMines || opts?.enableWarps) buildFloorGadgets(s, opts);
+  buildSafeSpots(s);
   resetAttempt(s, true);
   return s;
 }
@@ -260,23 +274,33 @@ function buildStalker(s: Sim): StalkerRT | null {
     for (let x = 1; x < s.w - 1; x++) {
       if (!flatWalk(x, y)) continue;
       const d = dist(x + 0.5, y + 0.5, s.start.x, s.start.y);
-      if (d >= 6.5) candidates.push({ x: x + 0.5, y: y + 0.5, d });
+      if (d >= 7.5) candidates.push({ x: x + 0.5, y: y + 0.5, d });
     }
   }
   if (candidates.length < 3) return null;
-  // Pick a central hallway anchor and build a 3-4 waypoint patrol loop connected by clear corridors
   candidates.sort((a, b) => a.d - b.d);
-  const anchor = candidates[Math.floor(candidates.length * 0.45)];
+  // On large multi-house compounds, spawn the Stalker along the central street & patrol past house doors!
+  const anchor = candidates[Math.floor(candidates.length * 0.42)];
   const waypoints: { x: number; y: number }[] = [{ x: anchor.x, y: anchor.y }];
-  for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+  const maxStep = s.w >= 48 ? 11 : 5;
+  for (const [dx, dy] of [[1, 0], [0, -1], [-1, 0], [0, 1]]) {
     let bx = anchor.x, by = anchor.y;
-    for (let st = 1; st <= 5; st++) {
+    for (let st = 1; st <= maxStep; st++) {
       const nx = Math.floor(anchor.x) + dx * st, ny = Math.floor(anchor.y) + dy * st;
       if (!flatWalk(nx, ny)) break;
       bx = nx + 0.5; by = ny + 0.5;
     }
-    if (dist(bx, by, anchor.x, anchor.y) >= 2.0) waypoints.push({ x: bx, y: by });
-    if (waypoints.length >= 4) break;
+    if (dist(bx, by, anchor.x, anchor.y) >= 2.2) waypoints.push({ x: bx, y: by });
+    if (waypoints.length >= 6) break;
+  }
+  // Add 2 extra distant street/house-front waypoints on huge compounds so the Stalker roams the whole district!
+  if (s.w >= 48 && candidates.length > 20) {
+    for (const frac of [0.22, 0.72]) {
+      const c = candidates[Math.floor(candidates.length * frac)];
+      if (c && !waypoints.some((w) => dist(w.x, w.y, c.x, c.y) < 5.0)) {
+        waypoints.push({ x: c.x, y: c.y });
+      }
+    }
   }
   if (waypoints.length < 2) {
     const far = candidates[candidates.length - 1];
@@ -285,6 +309,7 @@ function buildStalker(s: Sim): StalkerRT | null {
   return {
     x: anchor.x, y: anchor.y, yaw: 0,
     state: 'patrol', alertT: 0, lostT: 0, stunT: 0, anim: 0, stepDist: 0,
+    searchX: anchor.x, searchY: anchor.y, searchT: 0, stuckT: 0, bangCd: 0,
     waypoints, wpIdx: 1 % waypoints.length,
     spawnX: anchor.x, spawnY: anchor.y,
     announced: false,
@@ -374,28 +399,118 @@ function buildFloorGadgets(s: Sim, opts: SimOpts) {
     }
   }
 
-  // 3. Paired Quantum Floor Teleporters (2 linked wormhole pads >= 5.5 tiles apart)
-  if (opts.enableWarps && safeFlat.length >= 8) {
-    const a = safeFlat.find((c, i) => i >= Math.floor(safeFlat.length * 0.14) && !used.has(key(c.x, c.y)));
-    const b = a ? [...safeFlat].reverse().find((c) => !used.has(key(c.x, c.y)) && dist(c.x, c.y, a.x, a.y) >= 5.5) : undefined;
-    if (a && b) {
-      s.warps.push({ x: a.x, y: a.y, toX: b.x, toY: b.y, color: '#c048ff', pair: 0, revealed: false });
-      s.warps.push({ x: b.x, y: b.y, toX: a.x, toY: a.y, color: '#ff3b6b', pair: 0, revealed: false });
-      used.add(key(a.x, a.y));
-      used.add(key(b.x, b.y));
+  // 3. HIDDEN ONE-WAY TRAP TELEPORTERS: NEVER shortcut toward the exit!
+  // Every trap tile lurks invisibly mid/late in the compound and yanks the player BACKWARD
+  // strictly FARTHER away from the real exit (into dark early streets or distant rooms).
+  if (opts.enableWarps && safeFlat.length >= 8 && s.exits.length > 0) {
+    const ex = s.exits[0];
+    const byExitAsc = [...safeFlat].sort((u, v) => dist(u.x, u.y, ex.x, ex.y) - dist(v.x, v.y, ex.x, ex.y));
+    const byExitDesc = [...byExitAsc].reverse();
+    const maxWarps = s.w >= 48 ? 4 : 2;
+    const trapFracs = s.w >= 48 ? [0.12, 0.28, 0.44, 0.58] : [0.22, 0.42];
+    const trapColors = ['#ff2e55', '#c048ff', '#ff5522', '#b82bff'];
+    for (let wi = 0; wi < trapFracs.length && s.warps.length < maxWarps; wi++) {
+      const startIdx = Math.floor(byExitAsc.length * trapFracs[wi]);
+      const src = byExitAsc.slice(startIdx).find((c) =>
+        !used.has(key(c.x, c.y))
+        && dist(c.x, c.y, s.start.x, s.start.y) >= 4.5
+        && dist(c.x, c.y, ex.x, ex.y) >= 3.5
+        && s.warps.every((w) => dist(w.x, w.y, c.x, c.y) >= 5.5),
+      );
+      if (!src) continue;
+      const srcDExit = dist(src.x, src.y, ex.x, ex.y);
+      // Destination MUST be strictly FARTHER from the exit (+5.0 tiles minimum) than the trap itself!
+      const dst = byExitDesc.find((c) => {
+        const dE = dist(c.x, c.y, ex.x, ex.y);
+        return dE >= srcDExit + 5.0
+          && dist(c.x, c.y, src.x, src.y) >= 6.0
+          && s.warps.every((w) => dist(w.toX, w.toY, c.x, c.y) >= 3.0);
+      }) ?? byExitDesc.find((c) => dist(c.x, c.y, ex.x, ex.y) > srcDExit + 2.5 && dist(c.x, c.y, src.x, src.y) >= 4.0);
+      if (!dst) continue;
+      s.warps.push({
+        x: src.x, y: src.y,
+        toX: dst.x, toY: dst.y,
+        color: trapColors[wi % trapColors.length],
+        pair: wi,
+        revealed: false,
+      });
+      used.add(key(src.x, src.y));
     }
   }
 
   // 4. Proximity Blast Mines (placed on wide open tiles >= 4.2 tiles from start/exit)
   if (opts.enableMines) {
-    for (const frac of [0.38, 0.56, 0.78]) {
-      if (s.mines.length >= 3) break;
+    const maxMines = s.w >= 48 ? 5 : 3;
+    const mineFracs = s.w >= 48 ? [0.24, 0.42, 0.58, 0.72, 0.84] : [0.38, 0.56, 0.78];
+    for (const frac of mineFracs) {
+      if (s.mines.length >= maxMines) break;
       const cand = safeFlat[Math.floor(safeFlat.length * frac)];
       if (!cand || used.has(key(cand.x, cand.y))) continue;
       if (cand.dStart < 4.2 || nearSpecial(cand.x, cand.y, 3.8)) continue;
       if (s.mines.some((m) => dist(m.x, m.y, cand.x, cand.y) < 4.8)) continue;
       s.mines.push({ x: cand.x, y: cand.y, state: 'idle', t: 0, beepIdx: 0 });
       used.add(key(cand.x, cand.y));
+    }
+  }
+}
+
+/** Deterministically places Armored Safe Hiding Lockers inside houses & shelters so players can hide from the Stalker! */
+function buildSafeSpots(s: Sim) {
+  const dirs: [number, number, number][] = [[0, 1, Math.PI / 2], [0, -1, -Math.PI / 2], [1, 0, 0], [-1, 0, Math.PI]];
+  const isClear = (x: number, y: number) => {
+    const c = s.cells[y]?.[x];
+    if (!c || c.kind !== 'floor' || c.top !== 0 || c.ch !== '#') return false;
+    const cx = x + 0.5, cy = y + 0.5;
+    if (dist(cx, cy, s.start.x, s.start.y) < 2.2) return false;
+    if (s.exits.some((e) => dist(cx, cy, e.x, e.y) < 2.0)) return false;
+    if (s.panels.some((a) => dist(cx, cy, a.x, a.y) < 1.8)) return false;
+    if (s.fakes.some((f) => dist(cx, cy, f.x, f.y) < 1.8)) return false;
+    if (s.shards.some((k) => dist(cx, cy, k.x, k.y) < 1.5)) return false;
+    if (s.clues.some((cl) => dist(cx, cy, cl.x, cl.y) < 1.6)) return false;
+    if (s.jumpPads.some((j) => dist(cx, cy, j.x, j.y) < 1.6)) return false;
+    if (s.boosts.some((b) => dist(cx, cy, b.x, b.y) < 1.6)) return false;
+    if (s.warps.some((w) => dist(cx, cy, w.x, w.y) < 1.6 || dist(cx, cy, w.toX, w.toY) < 1.6)) return false;
+    if (s.mines.some((m) => dist(cx, cy, m.x, m.y) < 2.2)) return false;
+    if (s.safeSpots.some((sp) => dist(cx, cy, sp.x, sp.y) < 5.0)) return false;
+    // Never plug a 1-tile doorway: require at least 2 open orthogonal floor neighbors!
+    let openN = 0;
+    for (const [dx, dy] of dirs) {
+      const nb = s.cells[y + dy]?.[x + dx];
+      if (nb && nb.kind === 'floor' && nb.top === 0) openN++;
+    }
+    return openN >= 2;
+  };
+  const wallBackYaw = (x: number, y: number): number | null => {
+    for (const [dx, dy, yaw] of dirs) {
+      const back = s.cells[y - dy]?.[x - dx];
+      const front = s.cells[y + dy]?.[x + dx];
+      if (back?.kind === 'wall' && front?.kind === 'floor' && front.top === 0) return yaw;
+    }
+    return null;
+  };
+
+  let nextId = 1;
+  // 1. Place 1 Safe Locker inside EVERY named house/wing so every building is a potential lifeline!
+  for (const h of s.houses) {
+    let placed = false;
+    for (let y = h.y0; y <= h.y1 && !placed; y++) {
+      for (let x = h.x0; x <= h.x1 && !placed; x++) {
+        if (!isClear(x, y)) continue;
+        const yaw = wallBackYaw(x, y);
+        if (yaw === null) continue;
+        s.safeSpots.push({ id: nextId++, x: x + 0.5, y: y + 0.5, yaw, occupied: false, houseName: h.name });
+        placed = true;
+      }
+    }
+  }
+  // 2. Also ensure 2-3 Safe Lockers along main streets/corridors (or on non-house maps)
+  const targetMin = s.w >= 48 ? Math.max(s.safeSpots.length + 2, 7) : Math.max(s.safeSpots.length, 3);
+  for (let y = 2; y < s.h - 2 && s.safeSpots.length < targetMin; y++) {
+    for (let x = 2; x < s.w - 2 && s.safeSpots.length < targetMin; x++) {
+      if (!isClear(x, y)) continue;
+      const yaw = wallBackYaw(x, y);
+      if (yaw === null) continue;
+      s.safeSpots.push({ id: nextId++, x: x + 0.5, y: y + 0.5, yaw, occupied: false });
     }
   }
 }
@@ -410,12 +525,16 @@ export function resetAttempt(s: Sim, first = false) {
   if (s.stalker) {
     s.stalker.x = s.stalker.spawnX; s.stalker.y = s.stalker.spawnY;
     s.stalker.state = 'patrol'; s.stalker.alertT = 0; s.stalker.lostT = 0; s.stalker.stunT = 0; s.stalker.stepDist = 0; s.stalker.wpIdx = 1 % s.stalker.waypoints.length;
+    s.stalker.searchX = s.stalker.spawnX; s.stalker.searchY = s.stalker.spawnY; s.stalker.searchT = 0; s.stalker.stuckT = 0; s.stalker.bangCd = 0;
   }
   for (const cm of s.cams) { cm.alert = 0; cm.jamT = 0; cm.triggered = false; }
   for (const j of s.jumpPads) j.cd = 0;
   for (const b of s.boosts) b.cd = 0;
   for (const wp of s.warps) wp.revealed = false;
   for (const m of s.mines) { m.state = 'idle'; m.t = 0; m.beepIdx = 0; }
+  for (const sp of s.safeSpots) sp.occupied = false;
+  for (const ho of s.houses) ho.visited = false;
+  s.currentHouse = ''; s.housesVisited = 0;
   s.anomaly = { kind: 'none', t: 0, nextAt: 13.5, label: '', count: 0 };
   s.overdriveT = 0;
   s.rev = { warn: 0, t: 0, inside: false, dur: 3 };
@@ -430,6 +549,7 @@ export function resetAttempt(s: Sim, first = false) {
   p.x = s.start.x; p.y = s.start.y; p.z = 0; p.vx = p.vy = p.vz = 0; p.grounded = true;
   p.coyote = 0; p.jumpBuf = 0; p.react = 'none'; p.reactT = 0; p.stepDist = 0; p.airT = 0; p.wallX = p.wallY = false;
   p.dashT = 0; p.dashCd = 0; p.empCd = 0; p.afterimageCd = 0; p.boostT = 0; p.warpCd = 0;
+  p.hiding = false; p.hideSpotId = -1; p.hideT = 0; p.hideExitX = s.start.x; p.hideExitY = s.start.y; p.hideGraceT = 0;
   s.phase = first ? 'ready' : 'respawning';
   s.phaseT = 0;
 }
@@ -580,7 +700,7 @@ function triggerNearMiss(s: Sim, label: string) {
   s.combo++;
   if (s.combo > s.maxCombo) s.maxCombo = s.combo;
   s.comboT = 4.5;
-  const mult = (s.overdriveT > 0 ? 2 : 1) * (s.anomaly.kind === 'glitch' ? 2 : 1);
+  const mult = (s.overdriveT > 0 ? 2 : 1) * (s.anomaly.kind === 'glitch' ? 2 : s.anomaly.kind === 'bloodmoon' ? 3 : 1);
   const pts = 120 * s.combo * mult;
   s.comboScore += pts;
   s.nearMisses++;
@@ -675,6 +795,20 @@ function movePlayer(s: Sim, inp: Input, dt: number) {
   if (p.empCd > 0) p.empCd = Math.max(0, p.empCd - dt);
   if (p.boostT > 0) p.boostT = Math.max(0, p.boostT - dt);
   if (p.warpCd > 0) p.warpCd = Math.max(0, p.warpCd - dt);
+  if (p.hideGraceT > 0) p.hideGraceT = Math.max(0, p.hideGraceT - dt);
+  if (p.hiding) {
+    // Player is sealed safely inside a Safe Locker! Wait for explicit exit (E / Space / Dash)
+    p.hideT += dt;
+    p.vx = 0; p.vy = 0; p.vz = 0; p.grounded = true;
+    const spot = s.safeSpots.find((sp) => sp.id === p.hideSpotId);
+    if (spot) { p.x = spot.x; p.y = spot.y; p.face = spot.yaw; }
+    const jumpExit = inp.jump && !p.jumpHeld && p.hideT > 0.3;
+    p.jumpHeld = inp.jump;
+    if ((inp.interact && p.hideT > 0.22) || jumpExit || (inp.dash && p.hideT > 0.22)) {
+      exitSafeSpot(s);
+    }
+    return;
+  }
   if (inp.emp && p.empCd <= 0 && s.fakeWin <= 0 && s.phase === 'playing') {
     triggerEmp(s);
   }
@@ -694,6 +828,7 @@ function movePlayer(s: Sim, inp: Input, dt: number) {
     p.vx = dx * runSpd * 2.35; p.vy = dy * runSpd * 2.35;
     p.face = Math.atan2(dy, dx);
     sfx(s, 'dash', undefined, 14);
+    alertStalkerNoise(s, p.x, p.y, 12.5);
     s.rings.push({ x: p.x, y: p.y, z: p.z + 0.04, maxR: 1.05, col: s.overdriveT > 0 ? '#ffd84a' : s.trailColor !== '#9aa4b2' ? s.trailColor : '#4fe0d0', t: 0, dur: 0.28 });
     spawn(s, 10, p.x, p.y, p.z + 0.35, s.overdriveT > 0 ? '#ffd84a' : s.trailColor, 2.4, 1.4, 2.8);
     spawn(s, 6, p.x, p.y, p.z + 0.25, s.trailColor2, 1.8, 1.0, 2.4);
@@ -823,6 +958,66 @@ function startShake(s: Sim, c: Cell, x: number, y: number, dur: number) {
   spawn(s, 4, x + 0.5, y + 0.5, 0.1, '#8b93a0', 1, 1, 2);
 }
 
+function alertStalkerNoise(s: Sim, nx: number, ny: number, radius: number) {
+  const st = s.stalker;
+  if (!st || st.stunT > 0 || st.state === 'chase' || st.state === 'alert') return;
+  if (dist(st.x, st.y, nx, ny) <= radius) {
+    st.state = 'search';
+    st.searchX = nx;
+    st.searchY = ny;
+    st.searchT = 3.2;
+  }
+}
+
+function enterSafeSpot(s: Sim, sp: SafeSpotRT) {
+  const p = s.player;
+  p.hiding = true;
+  p.hideSpotId = sp.id;
+  p.hideT = 0;
+  // Save safe exit spot just in front of the locker door
+  const fx = sp.x + Math.cos(sp.yaw) * 0.72;
+  const fy = sp.y + Math.sin(sp.yaw) * 0.72;
+  p.hideExitX = !blocked(s, fx, fy, 0) ? fx : p.x;
+  p.hideExitY = !blocked(s, fx, fy, 0) ? fy : p.y;
+  p.x = sp.x; p.y = sp.y; p.vx = 0; p.vy = 0; p.vz = 0; p.face = sp.yaw;
+  sp.occupied = true;
+  sfx(s, 'locker-in', '[safe locker sealed]', [20, 25]);
+  emit(s, { t: 'overseer', trigger: 'hide' });
+  const st = s.stalker;
+  if (st && st.stunT <= 0 && (st.state === 'chase' || st.state === 'alert')) {
+    const dSt = dist(st.x, st.y, sp.x, sp.y);
+    st.state = 'search';
+    st.searchX = p.hideExitX;
+    st.searchY = p.hideExitY;
+    st.searchT = dSt < 4.5 ? 2.9 : 2.2;
+    st.lostT = 0;
+    if (dSt < 2.6) {
+      sfx(s, 'slam', '[Stalker slammed the locker!]', [50, 30, 70]);
+      s.shake = Math.max(s.shake, 0.55);
+      triggerNearMiss(s, 'CLUTCH SAFE HIDE');
+      banner(s, 'STALKER RIGHT OUTSIDE!', 'panic', 1800, 'Hold still inside the Safe Locker until it leaves!');
+    } else {
+      banner(s, 'HIDDEN IN SAFE LOCKER', 'info', 1600, 'Wait for the Stalker to pass — press E or Space to exit.');
+    }
+  } else {
+    banner(s, 'SAFE SPOT SEALED', 'info', 1400, 'Press E / Space to step out.');
+  }
+}
+
+function exitSafeSpot(s: Sim) {
+  const p = s.player;
+  const spot = s.safeSpots.find((sp) => sp.id === p.hideSpotId);
+  if (spot) spot.occupied = false;
+  p.hiding = false;
+  p.hideSpotId = -1;
+  p.hideT = 0;
+  p.hideGraceT = 0.45;
+  p.x = p.hideExitX;
+  p.y = p.hideExitY;
+  p.vx = 0; p.vy = 0; p.vz = 0;
+  sfx(s, 'locker-out', '[locker opened]', 12);
+}
+
 function updateTraps(s: Sim, dt: number) {
   const p = s.player;
   const boost = (s.panic.active ? s.level.panic?.laserBoost ?? 1 : 1) * s.speedScale * (s.anomaly.kind === 'hyperspeed' ? 1.32 : 1);
@@ -835,7 +1030,7 @@ function updateTraps(s: Sim, dt: number) {
     }
     l.ang += dt * l.def.speed * boost;
     const live = !l.def.dormant || s.panic.active;
-    if (!live) continue;
+    if (!live || p.hiding) continue;
     const off = Math.sin(l.ang) * l.def.range;
     const perp = l.def.axis === 'x' ? Math.abs(p.x - (l.def.x + off)) : Math.abs(p.y - (l.def.y + off));
     const along = l.def.axis === 'x' ? Math.abs(p.y - l.def.y) : Math.abs(p.x - l.def.x);
@@ -853,6 +1048,7 @@ function updateTraps(s: Sim, dt: number) {
       continue;
     }
     b.ang += dt * b.def.speed * s.speedScale;
+    if (p.hiding) continue;
     const dx = Math.cos(b.ang) * b.def.len, dy = Math.sin(b.ang) * b.def.len;
     const dSeg = segDist(p.x, p.y, b.def.x - dx, b.def.y - dy, b.def.x + dx, b.def.y + dy);
     if (dSeg < 0.16 + R * 0.8 && p.z < 0.8) { die(s, 'Caught by a spinning blade.'); return; }
@@ -921,9 +1117,10 @@ function updateTraps(s: Sim, dt: number) {
       f.t += dt;
       if (f.ch === 'F' && f.t >= 0.7) {
         f.state = 2; f.t = 0;
-        banner(s, 'THAT WAS NEVER AN EXIT', 'prank', 2400, 'Nothing is what it seems.');
+        banner(s, 'THAT WAS NEVER AN EXIT', 'prank', 2400, 'The alarm echoed — search another house!');
         sfx(s, 'prank', '[the door slides away]', [30, 60, 30]);
         emit(s, { t: 'overseer', trigger: 'fake' });
+        alertStalkerNoise(s, f.x, f.y, 18);
         p.react = 'surprise'; p.reactT = 1.4; s.tension = Math.max(s.tension, 2.5);
         spawn(s, 16, f.x, f.y, 0.8, '#ffb347', 3, 2, 3);
       }
@@ -932,6 +1129,7 @@ function updateTraps(s: Sim, dt: number) {
         banner(s, 'JUST KIDDING', 'prank', 2400, 'The real exit hums. Listen for it.');
         sfx(s, 'buzz', '[wrong buzzer]', 40);
         emit(s, { t: 'overseer', trigger: 'fake' });
+        alertStalkerNoise(s, f.x, f.y, 18);
         s.tension = Math.max(s.tension, 2.5);
       }
       if (f.ch === 'X' && f.t >= 1.0) {
@@ -970,9 +1168,11 @@ function updateTraps(s: Sim, dt: number) {
 }
 
 const ANOMALY_POOL: { kind: AnomalyKind; label: string; sub: string }[] = [
+  { kind: 'bloodmoon', label: 'BLOOD MOON HUNT', sub: 'Crimson hunt active — Stalker enraged, 3× Combo Score!' },
   { kind: 'lowgrav', label: 'LOW GRAVITY SURGE', sub: 'Gravity 46% — huge moon-jumps over traps!' },
+  { kind: 'blackout', label: 'POWER BLACKOUT', sub: 'Facility lights offline — flashlight & Safe Lockers only!' },
+  { kind: 'phantom', label: 'PHANTOM SWARM', sub: 'Shadows awake in every house — watch the dark corners!' },
   { kind: 'hyperspeed', label: 'HYPER-OVERDRIVE', sub: 'Everything +30% speed — stay sharp!' },
-  { kind: 'blackout', label: 'POWER BLACKOUT', sub: 'Facility lights offline — flashlight & strobes only!' },
   { kind: 'glitch', label: 'REALITY GLITCH STORM', sub: '2× Combo Score multiplier while glitching!' },
 ];
 
@@ -982,7 +1182,7 @@ function updateFloorGadgetsAndChaos(s: Sim, dt: number) {
   // 1. Anti-Gravity Jump Pads (catapults player sky-high over lasers/blades & onto high blocks!)
   for (const jp of s.jumpPads) {
     if (jp.cd > 0) jp.cd = Math.max(0, jp.cd - dt);
-    if (jp.cd <= 0 && dist(p.x, p.y, jp.x, jp.y) < 0.56 && p.z < 0.35) {
+    if (!p.hiding && jp.cd <= 0 && dist(p.x, p.y, jp.x, jp.y) < 0.56 && p.z < 0.35) {
       jp.cd = 0.6;
       p.vz = 11.4;
       p.grounded = false;
@@ -996,7 +1196,7 @@ function updateFloorGadgetsAndChaos(s: Sim, dt: number) {
   // 2. Speed-Boost Overdrive Strips (rockets player down open corridors!)
   for (const bp of s.boosts) {
     if (bp.cd > 0) bp.cd = Math.max(0, bp.cd - dt);
-    if (bp.cd <= 0 && dist(p.x, p.y, bp.x, bp.y) < 0.58 && p.z < 0.35) {
+    if (!p.hiding && bp.cd <= 0 && dist(p.x, p.y, bp.x, bp.y) < 0.58 && p.z < 0.35) {
       bp.cd = 0.85;
       p.boostT = 0.65;
       p.boostX = bp.dx;
@@ -1008,26 +1208,27 @@ function updateFloorGadgetsAndChaos(s: Sim, dt: number) {
     }
   }
 
-  // 3. HIDDEN Trap Teleporters (invisible spatial anomaly traps until sprung!)
-  if (p.warpCd <= 0 && p.z < 0.5) {
+  // 3. HIDDEN ONE-WAY TRAP TELEPORTERS (completely invisible until sprung — ALWAYS drag you BACKWARD away from the exit!)
+  if (!p.hiding && p.warpCd <= 0 && p.z < 0.5) {
     for (const wp of s.warps) {
       if (dist(p.x, p.y, wp.x, wp.y) < 0.52) {
         const surprise = !wp.revealed;
-        for (const w2 of s.warps) if (w2.pair === wp.pair) w2.revealed = true;
-        p.warpCd = 2.2;
+        wp.revealed = true;
+        p.warpCd = 2.6;
         s.rings.push({ x: wp.x, y: wp.y, z: 0.12, maxR: 2.0, col: '#ff2e55', t: 0, dur: 0.42 });
         spawn(s, 22, wp.x, wp.y, 0.5, '#ff2e55', 3.6, 3.2, 3.0);
         p.x = wp.toX;
         p.y = wp.toY;
         p.z = Math.max(p.z, 0.06);
-        p.react = 'fear'; p.reactT = 1.4;
-        s.tension = Math.max(s.tension, 3.2);
+        p.react = 'fear'; p.reactT = 1.5;
+        s.tension = Math.max(s.tension, 3.4);
         s.rings.push({ x: wp.toX, y: wp.toY, z: 0.12, maxR: 2.2, col: '#c048ff', t: 0, dur: 0.45 });
         spawn(s, 24, wp.toX, wp.toY, 0.6, '#c048ff', 3.8, 3.4, 3.0);
-        s.shake = Math.max(s.shake, surprise ? 0.58 : 0.3);
-        sfx(s, surprise ? 'warp-trap' : 'warp', '[hidden warp trap sprung!]', [35, 20, 65]);
+        s.shake = Math.max(s.shake, surprise ? 0.62 : 0.34);
+        sfx(s, surprise ? 'warp-trap' : 'warp', '[CURSED WARP TRAP!]', [35, 20, 65]);
+        alertStalkerNoise(s, wp.toX, wp.toY, 18);
         if (surprise) {
-          banner(s, 'HIDDEN WARP TRAP!', 'prank', 2100, 'The floor tore open beneath you.');
+          banner(s, 'HIDDEN WARP TRAP!', 'prank', 2200, 'The floor tore open and dragged you back into the dark!');
           emit(s, { t: 'scare', kind: 'warp' });
         }
         emit(s, { t: 'overseer', trigger: 'warp' });
@@ -1042,7 +1243,7 @@ function updateFloorGadgetsAndChaos(s: Sim, dt: number) {
       m.t += dt;
       continue;
     }
-    const dP = dist(p.x, p.y, m.x, m.y);
+    const dP = p.hiding ? 99 : dist(p.x, p.y, m.x, m.y);
     const dSt = s.stalker && s.stalker.stunT <= 0 ? dist(s.stalker.x, s.stalker.y, m.x, m.y) : 99;
     if (m.state === 'idle' && ((dP < 1.38 && p.z < 1.2) || dSt < 1.15)) {
       m.state = 'armed';
@@ -1076,11 +1277,12 @@ function updateFloorGadgetsAndChaos(s: Sim, dt: number) {
           emit(s, { t: 'nearmiss', combo: Math.max(1, s.combo + 1), points: 250, label: 'STALKER MINE BLAST' });
         }
         // Check player in blast radius vs clutch dodge!
-        const blastD = dist(p.x, p.y, m.x, m.y);
+        const blastD = p.hiding ? 99 : dist(p.x, p.y, m.x, m.y);
         if (blastD < 1.55 && p.z < 1.35) {
           die(s, 'Blasted by a proximity mine.');
           return;
         }
+        alertStalkerNoise(s, m.x, m.y, 16);
         if (blastD < 2.65) {
           triggerNearMiss(s, 'MINE DODGE');
         }
@@ -1130,7 +1332,7 @@ function updateStalkerAndCams(s: Sim, dt: number) {
     const d = dist(p.x, p.y, cam.x, cam.y);
     const toP = Math.atan2(p.y - cam.y, p.x - cam.x);
     const diff = Math.abs(((toP - cam.yaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI);
-    const seen = d < 4.3 && diff < 0.34 && hasLOS(s, cam.x, cam.y, p.x, p.y);
+    const seen = !p.hiding && d < 4.3 && diff < 0.34 && hasLOS(s, cam.x, cam.y, p.x, p.y);
     if (seen) {
       cam.alert = Math.min(1, cam.alert + dt * 1.15);
       if (cam.alert >= 1 && !cam.triggered) {
@@ -1150,10 +1352,11 @@ function updateStalkerAndCams(s: Sim, dt: number) {
     }
   }
 
-  // Patrolling Horror / Finale Stalker Hunter AI
+  // Patrolling Horror / Multi-House Stalker Hunter AI (with Search, Noise Hearing & Safe-Locker Reaction!)
   const st = s.stalker;
   if (!st || s.phase !== 'playing') return;
   st.anim += dt;
+  if (st.bangCd > 0) st.bangCd = Math.max(0, st.bangCd - dt);
   if (st.stunT > 0) {
     st.stunT = Math.max(0, st.stunT - dt);
     if (Math.random() < 0.32) spawn(s, 1, st.x, st.y, 0.75 + Math.random() * 0.5, '#47e8ff', 1.8, 1.4, 2.2);
@@ -1162,60 +1365,103 @@ function updateStalkerAndCams(s: Sim, dt: number) {
   const dP = dist(p.x, p.y, st.x, st.y);
   const toP = Math.atan2(p.y - st.y, p.x - st.x);
   const angDiff = Math.abs(((toP - st.yaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI);
-  const los = dP < 7.5 && hasLOS(s, st.x, st.y, p.x, p.y);
-  const spotted = los && ((dP < 5.6 && angDiff < 0.56) || (dP < 3.6 && (pSpd > 3.2 || p.dashT > 0)));
+  const canDetect = !p.hiding && p.hideGraceT <= 0;
+  const los = canDetect && dP < 8.5 && hasLOS(s, st.x, st.y, p.x, p.y);
+  const bloodBoost = s.anomaly.kind === 'bloodmoon' ? 1.24 : 1.0;
+  const spotted = los && ((dP < 6.4 && angDiff < 0.6) || (dP < 4.0 && (pSpd > 3.1 || p.dashT > 0)));
   const prevSx = st.x, prevSy = st.y;
+
+  const moveToward = (tx: number, ty: number, spd: number): boolean => {
+    const dx = tx - st.x, dy = ty - st.y, dd = Math.hypot(dx, dy);
+    if (dd < 0.32) return true;
+    const wantYaw = Math.atan2(dy, dx);
+    const dyaw = ((wantYaw - st.yaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+    st.yaw += dyaw * Math.min(1, dt * 8);
+    const nx = st.x + (dx / dd) * spd * dt, ny = st.y + (dy / dd) * spd * dt;
+    let moved = false;
+    if (!blocked(s, nx, st.y, 0)) { st.x = nx; moved = true; }
+    if (!blocked(s, st.x, ny, 0)) { st.y = ny; moved = true; }
+    // Corner slide assist so Stalker navigates smoothly around house doorways & walls
+    if (!moved) {
+      const px = -dy / dd, py = dx / dd;
+      const sx1 = st.x + px * spd * dt * 0.8, sy1 = st.y + py * spd * dt * 0.8;
+      if (!blocked(s, sx1, sy1, 0)) { st.x = sx1; st.y = sy1; moved = true; }
+      else {
+        const sx2 = st.x - px * spd * dt * 0.8, sy2 = st.y - py * spd * dt * 0.8;
+        if (!blocked(s, sx2, sy2, 0)) { st.x = sx2; st.y = sy2; moved = true; }
+      }
+    }
+    if (!moved) st.stuckT += dt; else st.stuckT = 0;
+    return false;
+  };
 
   if (st.state === 'patrol') {
     if (spotted) {
-      st.state = 'alert'; st.alertT = 0.62; st.lostT = 0;
+      st.state = 'alert'; st.alertT = 0.56; st.lostT = 0;
       sfx(s, 'stalker-alert', '[something saw you]', [40, 25, 65]);
       emit(s, { t: 'scare', kind: 'stalker' });
       emit(s, { t: 'overseer', trigger: 'stalker' });
       if (!st.announced) {
         st.announced = true;
-        banner(s, 'THE STALKER SPOTTED YOU', 'panic', 2000, 'Dash away or stun with EMP (F)!');
+        banner(s, 'THE STALKER SPOTTED YOU', 'panic', 2200, 'Hide in a green Safe Locker (E) or stun with EMP (F)!');
       }
       s.tension = Math.max(s.tension, 3.2);
       p.react = 'fear'; p.reactT = 1.2;
     } else {
       const wp = st.waypoints[st.wpIdx];
-      const dx = wp.x - st.x, dy = wp.y - st.y, dd = Math.hypot(dx, dy);
-      if (dd < 0.25) {
+      const arrived = moveToward(wp.x, wp.y, 1.95 * s.speedScale * bloodBoost);
+      if (arrived || st.stuckT > 0.7) {
         st.wpIdx = (st.wpIdx + 1) % st.waypoints.length;
-      } else {
-        const wantYaw = Math.atan2(dy, dx);
-        const dyaw = ((wantYaw - st.yaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
-        st.yaw += dyaw * Math.min(1, dt * 6);
-        const spd = 1.8 * s.speedScale;
-        const nx = st.x + (dx / dd) * spd * dt, ny = st.y + (dy / dd) * spd * dt;
-        if (!blocked(s, nx, st.y, 0)) st.x = nx;
-        if (!blocked(s, st.x, ny, 0)) st.y = ny;
+        st.stuckT = 0;
+      }
+    }
+  } else if (st.state === 'search') {
+    if (spotted) {
+      st.state = 'alert'; st.alertT = 0.42; st.lostT = 0;
+      sfx(s, 'stalker-alert', '[it found you!]', [40, 25, 65]);
+      emit(s, { t: 'scare', kind: 'stalker' });
+    } else {
+      st.searchT -= dt;
+      const arrived = moveToward(st.searchX, st.searchY, 2.35 * s.speedScale * bloodBoost);
+      if (arrived || dist(st.x, st.y, st.searchX, st.searchY) < 0.9 || st.stuckT > 0.7) {
+        // Sweep scanner head left and right outside the locker/doorway looking for you!
+        st.yaw += Math.sin(st.anim * 3.6) * dt * 2.8;
+      }
+      if (st.searchT <= 0) {
+        st.state = 'patrol';
+        st.stuckT = 0;
+        if (p.hiding) emit(s, { t: 'overseer', trigger: 'stalker_search' });
       }
     }
   } else if (st.state === 'alert') {
-    const dyaw = ((toP - st.yaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
-    st.yaw += dyaw * Math.min(1, dt * 10);
-    st.alertT -= dt;
-    if (st.alertT <= 0) st.state = 'chase';
-  } else if (st.state === 'chase') {
-    if (los) st.lostT = 0; else st.lostT += dt;
-    if (st.lostT > 2.6) {
-      st.state = 'patrol';
+    if (p.hiding) {
+      st.state = 'search'; st.searchT = 2.4;
     } else {
       const dyaw = ((toP - st.yaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
-      st.yaw += dyaw * Math.min(1, dt * 9);
-      const spd = 3.05 * Math.min(1.25, s.speedScale);
-      const dx = (p.x - st.x) / Math.max(0.01, dP), dy = (p.y - st.y) / Math.max(0.01, dP);
-      const nx = st.x + dx * spd * dt, ny = st.y + dy * spd * dt;
-      if (!blocked(s, nx, st.y, 0)) st.x = nx;
-      if (!blocked(s, st.x, ny, 0)) st.y = ny;
+      st.yaw += dyaw * Math.min(1, dt * 10);
+      st.alertT -= dt;
+      if (st.alertT <= 0) st.state = 'chase';
+    }
+  } else if (st.state === 'chase') {
+    if (p.hiding) {
+      st.state = 'search';
+      st.searchX = p.hideExitX;
+      st.searchY = p.hideExitY;
+      st.searchT = 2.6;
+    } else {
+      if (los) { st.lostT = 0; st.searchX = p.x; st.searchY = p.y; } else st.lostT += dt;
+      if (st.lostT > 2.4) {
+        st.state = 'search';
+        st.searchT = 2.2;
+      } else {
+        moveToward(p.x, p.y, 3.1 * Math.min(1.25, s.speedScale) * bloodBoost);
+      }
     }
   }
 
   // Heavy metallic footsteps when the Stalker moves close by
   const stMoved = Math.hypot(st.x - prevSx, st.y - prevSy);
-  if (stMoved > 0.001 && dP < 9.5) {
+  if (stMoved > 0.001 && dP < 11.5) {
     st.stepDist += stMoved;
     if (st.stepDist > 1.35) {
       st.stepDist = 0;
@@ -1223,18 +1469,45 @@ function updateStalkerAndCams(s: Sim, dt: number) {
     }
   }
 
-  // Catch check & adrenaline near-miss when juking right past the Stalker!
-  if (dP < 0.56 && p.z < 1.0) {
+  // Catch check (COMPLETELY SAFE while hiding inside a Safe Locker or stepping out during brief grace!)
+  if (!p.hiding && p.hideGraceT <= 0 && dP < 0.56 && p.z < 1.0) {
     die(s, 'Caught by the Stalker.');
     return;
   }
-  if (dP < 1.25 && (p.dashT > 0 || pSpd > 3.6)) {
+  if (!p.hiding && dP < 1.3 && (p.dashT > 0 || pSpd > 3.6)) {
     triggerNearMiss(s, 'STALKER JUKE');
   }
 }
 
 function updateInteractions(s: Sim, inp: Input, _dt: number) {
   const p = s.player;
+  // House discovery & live room location tracker ("search every house for the exit")
+  let inHouse = '';
+  for (const h of s.houses) {
+    if (p.x >= h.x0 && p.x <= h.x1 + 1 && p.y >= h.y0 && p.y <= h.y1 + 1) {
+      inHouse = h.name;
+      if (!h.visited) {
+        h.visited = true;
+        s.housesVisited++;
+        sfx(s, 'creak');
+        emit(s, { t: 'house', name: h.name, visited: s.housesVisited, total: s.houses.length });
+        if (s.housesVisited === 1 || s.housesVisited === Math.ceil(s.houses.length / 2)) {
+          emit(s, { t: 'overseer', trigger: 'house' });
+        }
+      }
+      break;
+    }
+  }
+  s.currentHouse = inHouse;
+
+  if (p.hiding) {
+    const stClose = s.stalker && s.stalker.stunT <= 0 && dist(p.x, p.y, s.stalker.x, s.stalker.y) < 5.5;
+    s.prompt = stClose
+      ? '⚠ STALKER OUTSIDE — HOLD STILL!  (E / Space to exit)'
+      : 'SAFE LOCKER · COAST CLEAR  (E / Space to exit)';
+    return;
+  }
+
   // collectibles
   for (const k of s.shards) {
     if (!k.got && dist(p.x, p.y, k.x, k.y) < 0.55 && p.z < 1.4) {
@@ -1246,13 +1519,27 @@ function updateInteractions(s: Sim, inp: Input, _dt: number) {
   // clue signs
   s.clueText = null;
   for (const c of s.clues) if (dist(p.x, p.y, c.x, c.y) < 1.7) { s.clueText = c.text; break; }
-  // alarm panel
+  // alarm panel & Safe Hiding Lockers
   s.prompt = null;
+  let usedInteract = false;
   if (s.level.panic && !s.panic.active) {
     for (const pn of s.panels) {
       if (dist(p.x, p.y, pn.x, pn.y) < 1.15) {
         s.prompt = 'PULL LEVER  (Enter / E / button)';
-        if (inp.interact) startPanic(s);
+        if (inp.interact) { startPanic(s); usedInteract = true; }
+      }
+    }
+  }
+  if (!usedInteract && !s.prompt && p.hideGraceT <= 0) {
+    for (const sp of s.safeSpots) {
+      if (dist(p.x, p.y, sp.x, sp.y) < 1.28) {
+        const urgent = s.stalker && (s.stalker.state === 'chase' || s.stalker.state === 'alert');
+        s.prompt = urgent ? '⚠ HIDE NOW! SAFE LOCKER  (E / Enter)' : 'HIDE IN SAFE LOCKER  (E / Enter)';
+        if (inp.interact) {
+          enterSafeSpot(s, sp);
+          return;
+        }
+        break;
       }
     }
   }

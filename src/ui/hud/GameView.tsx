@@ -36,6 +36,7 @@ interface Hud {
   rev: boolean; revWarn: boolean; locked: boolean;
   dashCd: number; empCd: number; combo: number; comboScore: number; nearMisses: number; stalkerState: string; stalkerStun: number;
   overdriveT: number; anomalyLabel: string; anomalyT: number;
+  hiding: boolean; currentHouse: string; housesVisited: number; housesTotal: number;
 }
 const H0: Hud = {
   time: 0, deaths: 0, got: 0, total: 0, tension: 0, panic: -1,
@@ -43,6 +44,7 @@ const H0: Hud = {
   rev: false, revWarn: false, locked: false,
   dashCd: 0, empCd: 0, combo: 0, comboScore: 0, nearMisses: 0, stalkerState: '', stalkerStun: 0,
   overdriveT: 0, anomalyLabel: '', anomalyT: 0,
+  hiding: false, currentHouse: '', housesVisited: 0, housesTotal: 0,
 };
 
 interface Done {
@@ -155,7 +157,7 @@ export function GameView({
     const tr = trailRef.current;
     const activeFloorNum = floorNumber(activeLevel.id);
     const activeBiome = biomeForFloor(playMode === 'endless' ? endlessRef.current.room + 1 : activeFloorNum);
-    const enableStalker = !!(activeLevel.horror || activeLevel.panic || forceHorror || (activeFloorNum >= 2 && activeFloorNum % 3 === 2) || (playMode === 'endless' && endlessRef.current.room >= 1));
+    const enableStalker = !!(activeLevel.horror || activeLevel.panic || forceHorror || (activeFloorNum >= 2 && (activeFloorNum <= 10 || activeFloorNum % 2 === 0)) || (playMode === 'endless' && endlessRef.current.room >= 1));
     const enableCams = !!(activeLevel.panic || activeLevel.difficulty >= 3 || playMode === 'endless');
     const sim = createSim(activeLevel, {
       speedScale: activeSpeedScale,
@@ -163,7 +165,7 @@ export function GameView({
       enableCams,
       enableGadgets: true,
       enableMines: activeFloorNum >= 2 || playMode !== 'campaign',
-      enableWarps: activeFloorNum >= 2 || playMode !== 'campaign',
+      enableWarps: true,
       enableChaos: activeFloorNum >= 2 || playMode !== 'campaign',
       trailColor: tr.color,
       trailColor2: tr.color2,
@@ -295,6 +297,9 @@ export function GameView({
         else if (e.t === 'scare') {
           r3?.triggerScare(true);
           if (e.kind === 'warp') audio.play('screech');
+        }
+        else if (e.t === 'house') {
+          showBanner(e.name, `Houses searched: ${e.visited} / ${e.total} — look for the real exit or Safe Locker!`, 'info', 2000);
         }
         else if (e.t === 'overseer') speakOverseer(e.trigger);
         else if (e.t === 'nearmiss') {
@@ -513,6 +518,7 @@ export function GameView({
           dashCd: sim.player.dashCd, empCd: sim.player.empCd, combo: sim.combo, comboScore: sim.comboScore, nearMisses: sim.nearMisses,
           stalkerState: sim.stalker ? sim.stalker.state : '', stalkerStun: sim.stalker ? sim.stalker.stunT : 0,
           overdriveT: sim.overdriveT, anomalyLabel: sim.anomaly.label, anomalyT: sim.anomaly.t,
+          hiding: sim.player.hiding, currentHouse: sim.currentHouse, housesVisited: sim.housesVisited, housesTotal: sim.houses.length,
         });
       }
     };
@@ -602,11 +608,21 @@ export function GameView({
       <div className="tension" aria-label={`tension ${tName}`}>{[0, 1, 2, 3, 4].map((i) => <i key={i} className={i <= hud.tension && hud.tension > 0 ? `on l${i}` : ''} />)}</div>
       {hud.overdriveT > 0 && <div className="warnTag overdriveTag">🔥 OVERDRIVE · 2× SCORE · {hud.overdriveT.toFixed(1)}s</div>}
       {hud.anomalyT > 0 && hud.anomalyLabel && <div className="warnTag anomalyTag">⚡ {hud.anomalyLabel} · {hud.anomalyT.toFixed(1)}s</div>}
-      {hud.stalkerStun > 0 ? (
+      {hud.hiding ? (
+        <div className="warnTag hideTag">◆ HIDING IN SAFE LOCKER · UNDETECTABLE (E / SPACE TO EXIT)</div>
+      ) : hud.stalkerStun > 0 ? (
         <div className="warnTag stalkerStunTag">⚡ STALKER EMP STUNNED · {hud.stalkerStun.toFixed(1)}s</div>
       ) : hud.stalkerState === 'chase' ? (
-        <div className="warnTag stalkerTag">⚠ STALKER HUNTING YOU · F FOR EMP</div>
+        <div className="warnTag stalkerTag">⚠ STALKER HUNTING YOU · HIDE IN SAFE LOCKER (E) OR EMP (F)</div>
+      ) : hud.stalkerState === 'search' ? (
+        <div className="warnTag stalkerSearchTag">⚠ STALKER SEARCHING AREA · STAY QUIET OR HIDE (E)</div>
       ) : null}
+      {hud.housesTotal > 0 && hud.phase === 'playing' && !modalLocked && (
+        <div className="houseBadge" role="status">
+          <b>{hud.currentHouse || 'MAIN COURTYARD'}</b>
+          <small>HOUSES SEARCHED: {hud.housesVisited}/{hud.housesTotal}</small>
+        </div>
+      )}
       {overseer && !modalLocked && !paused && (
         <div key={overseer.id} className={`overseerCard ${overseer.mood}${touch ? ' touchMode' : ''}`} role="status">
           <div className="ovHead">
@@ -655,7 +671,8 @@ export function GameView({
       {touch && !paused && !done && !outLives && !blocked && !endlessOver && (
         <TouchControls
           s={S}
-          canInteract={!!hud.prompt}
+          canInteract={!!hud.prompt || hud.hiding}
+          interactLabel={hud.hiding ? 'EXIT' : hud.prompt.includes('HIDE') ? 'HIDE' : 'USE'}
           dashReady={hud.dashCd <= 0}
           empReady={hud.empCd <= 0}
           canRecenter={S.camera === 'third' || S.camera === 'first' || S.camera === 'visitor'}
@@ -744,9 +761,8 @@ export function GameView({
               onClick={() => {
                 const nw = getWorld(nxtLvl.world);
                 const nb = biomeForFloor(nxtFloor);
-                const tgs = [nb.name.toUpperCase(), 'JUMP PADS + TURBO'];
-                if (nxtFloor >= 2) tgs.push('HIDDEN WARP TRAPS', 'PROXIMITY MINES', 'CHAOS ANOMALIES');
-                if (nxtLvl.horror || (nxtFloor >= 2 && nxtFloor % 3 === 2)) tgs.push('CYBER-STALKER HORROR');
+                const tgs = [nb.name.toUpperCase(), 'BIG MULTI-HOUSE MAP', 'SAFE LOCKERS (E)'];
+                if (nxtFloor >= 2) tgs.push('CYBER-STALKER HUNT', 'HIDDEN WARP TRAPS', 'BLOOD MOON CHAOS');
                 setDone(null);
                 setFloorLift({
                   fromFloor: activeFloor,

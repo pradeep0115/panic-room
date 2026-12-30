@@ -38,7 +38,19 @@ export function updateCamera(
   const pz = focus ? p.y * 0.45 + focus.y * 0.55 : p.y + (p.vy / 4.4) * lead;
   const py = p.z;
   let ex = cs.ex, ey = cs.ey, ez = cs.ez, tx = cs.tx, ty = cs.ty, tz = cs.tz, fov = cs.fov;
-  if (mode === 'iso' || mode === 'classic') {
+  if (p.hiding) {
+    // Tense inside-locker peek camera looking out through the slatted metal vent door!
+    const hyaw = p.face;
+    const hEx = p.x + Math.cos(hyaw) * 0.26;
+    const hEz = p.y + Math.sin(hyaw) * 0.26;
+    const hEy = py + 0.96 + Math.sin(p.anim * 2.8) * 0.009;
+    ex = lerp(ex, hEx, 14); ey = lerp(ey, hEy, 14); ez = lerp(ez, hEz, 14);
+    tx = lerp(tx, hEx + Math.cos(hyaw) * 3.2, 14);
+    ty = lerp(ty, hEy - 0.06, 14);
+    tz = lerp(tz, hEz + Math.sin(hyaw) * 3.2, 14);
+    fov = lerp(fov, 1.02, 10);
+    cs.roll = lerp(cs.roll, 0, 10);
+  } else if (mode === 'iso' || mode === 'classic') {
     const yaw = ISO_YAW; const pitch = 0.92; const d = aspect < 1 ? 17 : 13;
     tx = lerp(tx, px, 6); ty = lerp(ty, py + 0.4, 6); tz = lerp(tz, pz, 6);
     ex = tx - Math.cos(yaw) * Math.cos(pitch) * d; ez = tz - Math.sin(yaw) * Math.cos(pitch) * d; ey = ty + Math.sin(pitch) * d;

@@ -75,6 +75,7 @@ function Hold({ label, aria, className, size, onDown, onUp }: { label: string; a
 export function TouchControls({
   s,
   canInteract,
+  interactLabel = 'USE',
   dashReady = true,
   empReady = true,
   canRecenter,
@@ -83,6 +84,7 @@ export function TouchControls({
 }: {
   s: Settings;
   canInteract: boolean;
+  interactLabel?: string;
   dashReady?: boolean;
   empReady?: boolean;
   canRecenter?: boolean;
@@ -100,7 +102,7 @@ export function TouchControls({
         {onToggleMap ? <Hold label="MAP" aria="Toggle minimap" className="mini" size={mini} onDown={onToggleMap} /> : null}
       </div>
       <div className="actions">
-        {canInteract ? <Hold label="USE" className="use" size={b} onDown={() => input.queueInteract()} /> : null}
+        {canInteract ? <Hold label={interactLabel} className={`use ${interactLabel === 'HIDE' || interactLabel === 'EXIT' ? 'hideBtn' : ''}`} size={b} onDown={() => input.queueInteract()} /> : null}
         <Hold label="EMP" aria="EMP Pulse" className={`emp ${empReady ? '' : 'cd'}`} size={Math.round(b * 0.92)} onDown={() => input.queueEmp()} />
         <Hold label="DASH" className={`dash ${dashReady ? '' : 'cd'}`} size={b} onDown={() => input.queueDash()} />
         <Hold label="JUMP" className="jump" size={Math.round(b * 1.18)} onDown={() => { input.touchJump = true; input.queueJump(); }} onUp={() => { input.touchJump = false; }} />

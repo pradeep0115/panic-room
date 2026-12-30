@@ -1,5 +1,6 @@
 import type { Deco, LevelDef, WorldDef } from './types';
 import { GEN_LEVELS } from './generated';
+import { expandWithHouses } from './compounds';
 import { PAL } from './themes';
 
 const ch = (rows: string[], x: number, y: number) => rows[y]?.[x] ?? '.';
@@ -53,7 +54,12 @@ const META: Record<string, { name: string; tagline: string; intro: string }> = {
   inferno: { name: 'The Ember Vault', tagline: 'The furnace never cools.', intro: 'Blades, plates, crumbling slag and beams, all at once.' },
 };
 
-export const GENERATED_WORLDS: WorldDef[] = ['sewers','frost','neon','dunes','reactor','carnival','void','inferno','ward'].map((id) => {
-  const levels: LevelDef[] = GEN_LEVELS.filter((l) => l.world === id).sort((a, b) => a.index - b.index).map((l) => ({ ...l, deco: themedDeco(id, l.rows) }));
+export const GENERATED_WORLDS: WorldDef[] = ['sewers','frost','neon','dunes','reactor','carnival','void','inferno','ward'].map((id, wi) => {
+  const levels: LevelDef[] = GEN_LEVELS.filter((l) => l.world === id)
+    .sort((a, b) => a.index - b.index)
+    .map((l, li) => {
+      const expanded = expandWithHouses(l, wi * 10 + li);
+      return { ...expanded, deco: themedDeco(id, expanded.rows) };
+    });
   return { id, ...META[id], reward: 'Bragging rights', palette: PAL[id], playable: levels.length > 0, levels };
 });

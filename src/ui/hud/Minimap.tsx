@@ -32,7 +32,7 @@ export function Minimap({
     if (!cv) return;
     const ctx = cv.getContext('2d');
     if (!ctx) return;
-    const W = 136, H = 96;
+    const W = 152, H = 106;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     cv.width = W * dpr;
     cv.height = H * dpr;
@@ -49,17 +49,31 @@ export function Minimap({
         seen.data = new Uint8Array(sim.w * sim.h);
       }
       const p = sim.player;
-      const rad = horror ? 4.5 : 6.8;
+      const rad = horror ? 5.2 : 7.2;
       const r2 = rad * rad;
       const px = Math.floor(p.x), py = Math.floor(p.y);
       const rCeil = Math.ceil(rad);
+      // Wall-occluded Fog of War: you cannot peek through closed house walls on the minimap —
+      // you must walk up to doorways and enter each house to discover what hides inside!
+      const canSeeTile = (tx: number, ty: number) => {
+        const dx = tx + 0.5 - p.x, dy = ty + 0.5 - p.y;
+        const steps = Math.max(2, Math.ceil(Math.hypot(dx, dy) * 2.2));
+        for (let i = 1; i < steps; i++) {
+          const t = i / steps;
+          const ix = Math.floor(p.x + dx * t), iy = Math.floor(p.y + dy * t);
+          if (ix === tx && iy === ty) return true;
+          const mid = sim.cells[iy]?.[ix];
+          if (!mid || mid.kind === 'wall' || mid.closed) return false;
+        }
+        return true;
+      };
       for (let dy = -rCeil; dy <= rCeil; dy++) {
         const y = py + dy;
         if (y < 0 || y >= sim.h) continue;
         for (let dx = -rCeil; dx <= rCeil; dx++) {
           const x = px + dx;
           if (x < 0 || x >= sim.w) continue;
-          if (dx * dx + dy * dy <= r2) seen.data[y * sim.w + x] = 1;
+          if (dx * dx + dy * dy <= r2 && canSeeTile(x, y)) seen.data[y * sim.w + x] = 1;
         }
       }
 
@@ -113,6 +127,17 @@ export function Minimap({
         ctx.beginPath(); ctx.arc(ox + m.x * scale, oy + m.y * scale, m.state === 'armed' ? 3 : 2, 0, Math.PI * 2); ctx.fill();
       }
 
+      // Safe Hiding Lockers (emerald safe-shelter squares once discovered!)
+      for (const sp of sim.safeSpots) {
+        const ix = Math.floor(sp.x), iy = Math.floor(sp.y);
+        if (!seen.data[iy * sim.w + ix]) continue;
+        ctx.fillStyle = sp.occupied ? '#ffd84a' : '#2aff9d';
+        ctx.fillRect(ox + sp.x * scale - 2.3, oy + sp.y * scale - 2.3, 4.6, 4.6);
+        ctx.strokeStyle = '#072217';
+        ctx.lineWidth = 0.9;
+        ctx.strokeRect(ox + sp.x * scale - 2.3, oy + sp.y * scale - 2.3, 4.6, 4.6);
+      }
+
       // Shards (once explored)
       ctx.fillStyle = '#ffe066';
       for (const k of sim.shards) {
@@ -157,15 +182,15 @@ export function Minimap({
         ctx.fill();
       }
 
-      // Patrolling Stalker hunter (visible on radar when nearby or chasing!)
+      // Patrolling Stalker hunter (visible on radar when nearby, searching, or chasing!)
       if (sim.stalker) {
         const st = sim.stalker;
         const dS = Math.hypot(st.x - p.x, st.y - p.y);
-        if (dS < rad + 2.5 || st.state !== 'patrol') {
+        if (dS < rad + 4.5 || st.state !== 'patrol') {
           const sx = ox + st.x * scale, sy = oy + st.y * scale;
-          ctx.fillStyle = st.state === 'chase' ? 'rgba(255,40,60,0.34)' : 'rgba(255,60,80,0.22)';
+          ctx.fillStyle = st.state === 'chase' ? 'rgba(255,40,60,0.36)' : st.state === 'search' ? 'rgba(255,150,40,0.30)' : 'rgba(255,60,80,0.22)';
           ctx.beginPath(); ctx.moveTo(sx, sy); ctx.arc(sx, sy, 16, st.yaw - 0.5, st.yaw + 0.5); ctx.closePath(); ctx.fill();
-          ctx.fillStyle = '#ff2e44';
+          ctx.fillStyle = st.state === 'search' ? '#ff9f2e' : '#ff2e44';
           ctx.beginPath(); ctx.arc(sx, sy, 3.4, 0, Math.PI * 2); ctx.fill();
           ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1; ctx.stroke();
         }

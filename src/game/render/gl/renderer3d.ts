@@ -224,11 +224,20 @@ export class Renderer3D {
       this.lightning = 0; this.nextLightning = 6;
       let h = 7; for (const ch of sim.level.id) h = (h * 31 + ch.charCodeAt(0)) >>> 0; this.rng = h || 1;
       this.eyes = [];
-      for (let i = 0; i < 40 && this.eyes.length < 9; i++) {
+      for (let i = 0; i < 160 && this.eyes.length < 16; i++) {
         const x = Math.floor(this.rand() * sim.w), y = Math.floor(this.rand() * sim.h);
-        const c = sim.cells[y]?.[x]; if (!c || c.kind !== 'void') continue;
-        let near = false; for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const n = sim.cells[y + dy]?.[x + dx]; if (n && n.kind === 'floor') near = true; }
-        if (near) this.eyes.push({ x: x + 0.5, y: y + 0.5, z: 0.35 + this.rand() * 0.65, ph: this.rand() * 20 });
+        const c = sim.cells[y]?.[x]; if (!c) continue;
+        if (c.kind === 'void') {
+          let near = false; for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const n = sim.cells[y + dy]?.[x + dx]; if (n && n.kind === 'floor') near = true; }
+          if (near) this.eyes.push({ x: x + 0.5, y: y + 0.5, z: 0.35 + this.rand() * 0.65, ph: this.rand() * 20 });
+        } else if (c.kind === 'floor' && c.ch === '#' && Math.hypot(x + 0.5 - sim.start.x, y + 0.5 - sim.start.y) > 9) {
+          // Dark room corners on big compounds also hide staring red eyes in the shadows!
+          let walls = 0;
+          for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { if (sim.cells[y + dy]?.[x + dx]?.kind === 'wall') walls++; }
+          if (walls >= 2 && this.eyes.every((e) => Math.hypot(e.x - (x + 0.5), e.y - (y + 0.5)) > 6.5)) {
+            this.eyes.push({ x: x + 0.5, y: y + 0.5, z: 0.72 + this.rand() * 0.32, ph: this.rand() * 20 });
+          }
+        }
       }
     }
     this.meshSim = sim; this.sig = sig;
@@ -268,7 +277,7 @@ export class Renderer3D {
     const vp = mul(proj, view);
     const rx = view[0], ry = view[4], rz = view[8], ux = view[1], uy = view[5], uz = view[9];
 
-    const horror = this.fear > 0 || sim.anomaly.kind === 'blackout' ? 2 : (S.horror ?? 1);
+    const horror = this.fear > 0 || sim.anomaly.kind === 'blackout' || sim.anomaly.kind === 'phantom' ? 2 : (S.horror ?? 1);
     const tl = sim.tensionLevel;
     const pal = world.palette;
     const dyn = this.dyn, fxb = this.fxb, shb = this.shb; dyn.clear(); fxb.clear(); shb.clear();
@@ -442,6 +451,33 @@ export class Renderer3D {
       }
     }
 
+    // ---- Armored Safe Hiding Lockers (emerald beacon refuge from the Cyber-Stalker!)
+    for (const sp of sim.safeSpots) {
+      if (Math.abs(sp.x - p.x) > 22 || Math.abs(sp.y - p.y) > 22) continue;
+      const base = c0(Math.floor(sp.x), Math.floor(sp.y));
+      const pulse = 0.72 + 0.28 * Math.sin(now * 3.8 + sp.id);
+      const stL = new Stack();
+      stL.T(sp.x, base, sp.y).RY(Math.PI / 2 - sp.yaw);
+      // Heavy steel safe-locker enclosure (tucked back toward wall so front faces room)
+      stL.push().T(0, 0.84, -0.14); dyn.boxM(stL.m, 0.78, 1.68, 0.56, rgb('#1c2a2e'), MAT.metal); stL.pop();
+      // Top armored crown + glowing emerald SAFE status header bar
+      stL.push().T(0, 1.72, -0.12); dyn.boxM(stL.m, 0.84, 0.10, 0.62, rgb('#121a1e'), MAT.metal); stL.pop();
+      const beaconCol = sp.occupied ? rgb('#ffd84a') : rgb('#2aff9d');
+      stL.push().T(0, 1.72, 0.20); dyn.boxM(stL.m, 0.54, 0.055, 0.03, beaconCol, MAT.glow, 1.75 * pulse); stL.pop();
+      // Slatted front door (slightly ajar when inviting player in, latched tight when hiding!)
+      if (!sp.occupied) {
+        stL.push().T(-0.34, 0.84, 0.14).RY(-0.34).T(0.34, 0, 0);
+        dyn.boxM(stL.m, 0.68, 1.56, 0.05, rgb('#273b42'), MAT.metal);
+        for (let k = 0; k < 4; k++) {
+          stL.push().T(0, 0.52 - k * 0.11, 0.03); dyn.boxM(stL.m, 0.44, 0.038, 0.015, rgb('#0b1115'), MAT.generic); stL.pop();
+        }
+        stL.push().T(0.24, 0.02, 0.045); dyn.boxM(stL.m, 0.045, 0.22, 0.04, rgb('#d6e2ec'), MAT.metal); stL.pop();
+        stL.pop();
+        fxb.ring(sp.x + Math.cos(sp.yaw) * 0.42, base + 0.022, sp.y + Math.sin(sp.yaw) * 0.42, 0.22, 0.34, 16, [0.16 * pulse, 1.15 * pulse, 0.62 * pulse], 0.95);
+      }
+      lights.push({ x: sp.x + Math.cos(sp.yaw) * 0.5, y: base + 1.4, z: sp.y + Math.sin(sp.yaw) * 0.5, r: 3.4, col: sp.occupied ? [1.0, 0.82, 0.2] : [0.18, 1.18, 0.68], mode: 0, kind: 'misc' });
+    }
+
     // ---- collectible shards (spinning faceted golden diamond crystals + halo ring!)
     for (const k of sim.shards) if (!k.got) {
       const base = c0(Math.floor(k.x), Math.floor(k.y));
@@ -569,9 +605,10 @@ export class Renderer3D {
         }
         if (this.lightning > 0) this.lightning = Math.max(0, this.lightning - dt * 4.5);
       }
-      // Pale glowing Full Moon floating high in the dark outdoor night sky
-      fxb.billboard(p.x + 14, 15.5, p.y - 22, 2.2, rx, ry, rz, ux, uy, uz, [0.85, 0.92, 1.15], 1.35);
-      fxb.billboard(p.x + 14, 15.5, p.y - 22, 4.4, rx, ry, rz, ux, uy, uz, [0.22, 0.32, 0.52], 0.9);
+      // Pale glowing Full Moon (turns BLOOD CRIMSON during Blood Moon Hunt anomaly!)
+      const bm = sim.anomaly.kind === 'bloodmoon';
+      fxb.billboard(p.x + 14, 15.5, p.y - 22, bm ? 2.7 : 2.2, rx, ry, rz, ux, uy, uz, bm ? [1.65, 0.2, 0.22] : [0.85, 0.92, 1.15], 1.45);
+      fxb.billboard(p.x + 14, 15.5, p.y - 22, bm ? 5.6 : 4.4, rx, ry, rz, ux, uy, uz, bm ? [0.68, 0.08, 0.1] : [0.22, 0.32, 0.52], 0.95);
       if (biome.rain && S.effects >= 1) {
         const drops = S.effects >= 2 ? 56 : 28;
         for (let i = 0; i < drops; i++) {
@@ -649,7 +686,7 @@ export class Renderer3D {
     this.turnBank += (Math.max(-0.22, Math.min(0.22, turnRate * 0.04)) - this.turnBank) * (dt > 0 ? Math.min(1, dt * 10) : 1);
     const dying = sim.phase === 'dying', resp = sim.phase === 'respawning', won = sim.phase === 'won';
     const speed = Math.hypot(p.vx, p.vy);
-    const hidePlayer = mode === 'first';
+    const hidePlayer = mode === 'first' || p.hiding;
     const support = supportTop(sim, p.x, p.y, p.z + 0.4);
     const tcol = rgb(TCOL[tl]);
     if (!hidePlayer && !(resp && Math.floor(sim.phaseT * 14) % 2) && !(dying && sim.phaseT > 0.9)) {
@@ -666,7 +703,7 @@ export class Renderer3D {
       const lx = p.x - Math.cos(this.visFace) * 0.16, lz = p.y - Math.sin(this.visFace) * 0.16;
       fxb.billboard(lx, p.z + 0.68, lz, 0.14 + 0.02 * Math.sin(now * 6), rx, ry, rz, ux, uy, uz, [tcol[0] * 0.24, tcol[1] * 0.24, tcol[2] * 0.24], 1.0);
     }
-    if (!dying && mode !== 'first' && !resp) {
+    if (!dying && !hidePlayer && !resp) {
       const h = Math.max(0, p.z - support);
       shb.shade(p.x, support + 0.014, p.y, 0.32 + Math.min(0.24, h * 0.12), Math.max(0.18, 0.62 - h * 0.25));
     }
@@ -701,26 +738,27 @@ export class Renderer3D {
       const base = c0(Math.floor(st.x), Math.floor(st.y));
       const stunned = st.stunT > 0;
       const chasing = st.state === 'chase' && !stunned;
+      const searching = st.state === 'search' && !stunned;
       const alerting = st.state === 'alert' && !stunned;
       const dSt = Math.hypot(st.x - p.x, st.y - p.y);
-      if (!stunned && dSt < 6.5) stalkerProx = Math.max(0, Math.min(1, (6.5 - dSt) / 5.2));
+      if (!stunned && dSt < 7.0) stalkerProx = Math.max(0, Math.min(1, (7.0 - dSt) / 5.5));
       drawStalker(dyn, { x: st.x, y: st.y, z: base, yaw: st.yaw, anim: st.anim, state: st.state, stunT: st.stunT, now });
       shb.shade(st.x, base + 0.015, st.y, 0.44, 0.72);
       const vx = Math.cos(st.yaw), vz = Math.sin(st.yaw);
       const ex = st.x + vx * 0.16, ez = st.y + vz * 0.16;
-      const eyeCol: [number, number, number] = stunned ? [0.35, 1.9, 2.5] : [2.4, 0.14, 0.18];
+      const eyeCol: [number, number, number] = stunned ? [0.35, 1.9, 2.5] : searching ? [2.4, 0.72, 0.16] : [2.4, 0.14, 0.18];
       fxb.billboard(ex, base + 1.12, ez, chasing ? 0.16 : 0.11, rx, ry, rz, ux, uy, uz, eyeCol, 1.6);
       if (S.effects >= 1 && !stunned) {
-        const bx = ex + vx * (chasing ? 5.4 : 4.4), bz = ez + vz * (chasing ? 5.4 : 4.4);
-        fxb.lightCone(ex, base + 1.1, ez, bx, base + 0.14, bz, 0.08, chasing ? 1.45 : 1.12, 14, [1.65, 0.14, 0.18], chasing ? 0.14 : 0.09);
+        const bx = ex + vx * (chasing ? 5.6 : searching ? 5.0 : 4.4), bz = ez + vz * (chasing ? 5.6 : searching ? 5.0 : 4.4);
+        fxb.lightCone(ex, base + 1.1, ez, bx, base + 0.14, bz, 0.08, chasing ? 1.48 : 1.15, 14, searching ? [1.75, 0.55, 0.14] : [1.65, 0.14, 0.18], chasing ? 0.15 : 0.095);
       }
       if (stunned) {
         fxb.ring(st.x, base + 0.65 + Math.sin(now * 14) * 0.25, st.y, 0.34, 0.44, 16, [0.35, 1.5, 2.2], 1.5);
-      } else if (alerting || chasing) {
+      } else if (alerting || chasing || searching) {
         const alS = new Stack(); alS.T(st.x, base + 1.52 + Math.sin(now * 10) * 0.04, st.y).RY(now * 4);
-        dyn.crystalM(alS.m, 0.08, 0.14, 0.08, rgb('#ff2e44'), MAT.glow, 2.0);
+        dyn.crystalM(alS.m, 0.08, 0.14, 0.08, searching ? rgb('#ff9f2e') : rgb('#ff2e44'), MAT.glow, 2.0);
       }
-      lights.push({ x: st.x + vx * 0.5, y: base + 1.15, z: st.y + vz * 0.5, r: stunned ? 4.4 : chasing ? 5.6 : 4.0, col: stunned ? [0.3, 1.4, 2.1] : [1.65, 0.16, 0.2], mode: 0, kind: 'misc' });
+      lights.push({ x: st.x + vx * 0.5, y: base + 1.15, z: st.y + vz * 0.5, r: stunned ? 4.4 : chasing ? 5.8 : 4.2, col: stunned ? [0.3, 1.4, 2.1] : searching ? [1.5, 0.55, 0.15] : [1.65, 0.16, 0.2], mode: 0, kind: 'misc' });
     }
     // Rotating red emergency alarm beacon during Lockdown Panic, Camera Alarm, or Stalker Chase
     const redAlert = sim.panic.active || sim.stalker?.state === 'chase' || sim.cams.some((c) => c.alert >= 0.8);
@@ -831,10 +869,11 @@ export class Renderer3D {
     gl.uniform1f(U('uOccOn'), mode === 'first' ? 0 : 1);
     const darkK = biome ? biome.darkness : 0.85;
     const stormBoost = biome?.outdoor ? this.lightning * 0.95 : 0;
+    const bm = sim.anomaly.kind === 'bloodmoon' ? 1 : 0;
     const amb = [0.46, 0.19, 0.055][horror] * flickerK * darkK + stormBoost * 0.45;
-    const pulse = sim.panic.active ? (dark ? 0.16 : 0.1 + 0.11 * (0.5 + 0.5 * Math.sin(now * 7))) : 0;
-    gl.uniform3f(U('uAmbUp'), amb * 0.8 + pulse * 1.65, amb * 0.92, amb * 1.15);
-    gl.uniform3f(U('uAmbDn'), amb * 0.3 + pulse, amb * 0.34, amb * 0.42);
+    const pulse = (sim.panic.active ? (dark ? 0.16 : 0.1 + 0.11 * (0.5 + 0.5 * Math.sin(now * 7))) : 0) + bm * 0.14;
+    gl.uniform3f(U('uAmbUp'), amb * 0.8 + pulse * 1.65, amb * (bm ? 0.42 : 0.92), amb * (bm ? 0.45 : 1.15));
+    gl.uniform3f(U('uAmbDn'), amb * 0.3 + pulse, amb * (bm ? 0.18 : 0.34), amb * (bm ? 0.22 : 0.42));
     const sunI = [0.78, 0.30, 0.075][horror] * flickerK * darkK + stormBoost * 1.1;
     gl.uniform3f(U('uSunDir'), sd[0], sd[1], sd[2]); gl.uniform3f(U('uSunCol'), sunI * 0.94, sunI, sunI * 1.16);
     gl.uniform1f(U('uShadowOn'), shadowSize > 0 ? 1 : 0); gl.uniform1f(U('uShadowTexel'), 1 / (shadowSize || 1));
@@ -989,6 +1028,43 @@ export class Renderer3D {
       const lg = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.35, W / 2, H / 2, Math.max(W, H) * 0.75);
       lg.addColorStop(0, 'rgba(170,80,255,0)'); lg.addColorStop(1, 'rgba(155,75,255,0.16)');
       ctx.fillStyle = lg; ctx.fillRect(0, 0, W, H);
+    }
+    if (sim.anomaly.kind === 'bloodmoon' && !S.reducedFlash) {
+      const bg = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.28, W / 2, H / 2, Math.max(W, H) * 0.76);
+      bg.addColorStop(0, 'rgba(160,10,20,0)'); bg.addColorStop(1, `rgba(185,12,26,${0.24 + 0.08 * Math.sin(now * 6)})`);
+      ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+    }
+    if (sim.player.hiding) {
+      // Claustrophobic Safe-Locker metal vent slats overlay! Peek outside while holding your breath!
+      const stNear = sim.stalker && sim.stalker.stunT <= 0 && Math.hypot(sim.stalker.x - sim.player.x, sim.stalker.y - sim.player.y) < 6.0;
+      const hb = stNear && !S.reducedFlash ? Math.pow(Math.max(0, Math.sin(now * 9)), 4) * 0.26 : 0;
+      ctx.save();
+      // Heavy steel locker bezel around edges
+      ctx.fillStyle = 'rgba(4,8,10,0.86)';
+      const sideW = W * 0.14;
+      const topH = H * 0.15;
+      ctx.fillRect(0, 0, sideW, H);
+      ctx.fillRect(W - sideW, 0, sideW, H);
+      ctx.fillRect(0, 0, W, topH);
+      ctx.fillRect(0, H - topH, W, topH);
+      // Horizontal vented steel louver bars across the peek window
+      const slats = 7;
+      const winH = H - topH * 2;
+      const stepY = winH / slats;
+      for (let i = 0; i < slats; i++) {
+        const sy = topH + i * stepY;
+        ctx.fillStyle = 'rgba(7,12,15,0.74)';
+        ctx.fillRect(sideW, sy, W - sideW * 2, stepY * 0.44);
+        ctx.fillStyle = 'rgba(52,96,92,0.22)';
+        ctx.fillRect(sideW, sy + stepY * 0.44, W - sideW * 2, 2);
+      }
+      // Subtle emerald SAFE indicator glow OR frantic crimson Stalker proximity throb!
+      const lg = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.22, W / 2, H / 2, Math.max(W, H) * 0.72);
+      lg.addColorStop(0, 'rgba(0,0,0,0)');
+      lg.addColorStop(1, stNear ? `rgba(180,15,28,${0.35 + hb})` : 'rgba(18,120,76,0.24)');
+      ctx.fillStyle = lg;
+      ctx.fillRect(0, 0, W, H);
+      ctx.restore();
     }
     if (sim.empWave.active && !S.reducedFlash) {
       const k = Math.max(0, 1 - sim.empWave.t / sim.empWave.dur);

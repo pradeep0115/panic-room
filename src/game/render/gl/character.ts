@@ -230,19 +230,20 @@ export function drawHuman(b: Batch, o: HumanPose, seed = 0) {
 /** Towering biomechanical Cyber-Stalker Hunter with hunched predator chassis, glowing ribs & EMP stun pose. */
 export function drawStalker(
   b: Batch,
-  o: { x: number; y: number; z: number; yaw: number; anim: number; state: 'patrol' | 'alert' | 'chase'; stunT: number; now: number },
+  o: { x: number; y: number; z: number; yaw: number; anim: number; state: 'patrol' | 'alert' | 'chase' | 'search'; stunT: number; now: number },
 ) {
   const stunned = o.stunT > 0;
   const chasing = o.state === 'chase' && !stunned;
-  const spd = stunned ? 0 : chasing ? 1.0 : o.state === 'alert' ? 0.15 : 0.55;
-  const ph = o.anim * (chasing ? 13 : 8.5);
+  const searching = o.state === 'search' && !stunned;
+  const spd = stunned ? 0 : chasing ? 1.0 : searching ? 0.72 : o.state === 'alert' ? 0.15 : 0.55;
+  const ph = o.anim * (chasing ? 13 : searching ? 10 : 8.5);
   const sw = Math.sin(ph) * 0.72 * spd;
   const jitter = stunned ? Math.sin(o.now * 55) * 0.045 : 0;
 
   const obsidian = rgb('#0b0e14');
   const armor = rgb('#1b222e');
   const darkMetal = rgb('#121720');
-  const core: [number, number, number] = stunned ? [0.28, 1.85, 2.4] : chasing ? [2.5, 0.16, 0.22] : [1.65, 0.16, 0.22];
+  const core: [number, number, number] = stunned ? [0.28, 1.85, 2.4] : chasing ? [2.5, 0.16, 0.22] : searching ? [2.2, 0.55, 0.18] : [1.65, 0.16, 0.22];
 
   const S = new Stack();
   S.T(o.x + jitter, o.z + (chasing ? Math.abs(Math.sin(ph)) * 0.05 : 0), o.y);

@@ -159,6 +159,18 @@ class AudioEngine {
         this.tone(240, 0.48, 'sawtooth', 0.045, { slide: 155 });
         this.noise(0.35, 0.055, 1100, 420, 5.5, 'bandpass');
         break;
+      case 'locker-in':
+        // Heavy steel locker hinge creak + solid deadbolt latch!
+        this.tone(190, 0.22, 'sawtooth', 0.06, { slide: 120 });
+        this.noise(0.14, 0.16, 1400, 420, 3.2, 'bandpass');
+        this.tone(92, 0.14, 'square', 0.18, { delay: 0.14, slide: 48 });
+        this.noise(0.12, 0.24, 900, 180, 1.4, 'lowpass');
+        break;
+      case 'locker-out':
+        this.tone(320, 0.08, 'square', 0.12, { slide: 480 });
+        this.tone(180, 0.20, 'sawtooth', 0.05, { delay: 0.05, slide: 260 });
+        this.noise(0.16, 0.12, 1600, 600, 3.0, 'bandpass');
+        break;
       case 'screech':
         // Chilling horror violin / bowed-metal sting
         this.tone(1520, 0.46, 'sawtooth', 0.13, { slide: 1840 });

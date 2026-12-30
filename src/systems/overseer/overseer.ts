@@ -18,6 +18,9 @@ export type OverseerTrigger =
   | 'warp'
   | 'overdrive'
   | 'anomaly'
+  | 'hide'
+  | 'house'
+  | 'stalker_search'
   | 'floor_up'
   | 'death'
   | 'win'
@@ -144,10 +147,33 @@ const LINES: Record<OverseerTrigger, { mood: OverseerTransmission['mood']; lines
   warp: {
     mood: 'mock',
     lines: [
-      'Thought the floor was solid? Enjoy the other side.',
-      'Hidden warp trap sprung. Your heartbeat just doubled.',
-      'Spatial ambush triggered. Don’t trust a single tile in here.',
-      'Surprise! That floorboard wasn’t even in this room.',
+      'Thought you found a shortcut? Enjoy the trip backward.',
+      'Hidden warp trap sprung. Back into the dark you go.',
+      'Spatial ambush triggered. Don’t trust a single floorboard.',
+      'Dragged right back where you started — and the Stalker heard you.',
+    ],
+  },
+  hide: {
+    mood: 'cold',
+    lines: [
+      'Safe locker sealed. Hold your breath — footsteps right outside.',
+      'Hiding in a metal box? Smart. Wait for the red beam to pass.',
+      'Heart rate spiking inside the locker. Don’t move a muscle.',
+    ],
+  },
+  house: {
+    mood: 'cold',
+    lines: [
+      'Wrong house? Keep searching — only one building holds the real lift.',
+      'Door creaked open. Something inside already heard you enter.',
+      'Every building hides either a Safe Locker, a decoy, or your way out.',
+    ],
+  },
+  stalker_search: {
+    mood: 'impressed',
+    lines: [
+      'The Stalker lost your scent outside the locker. Move while you can.',
+      'It walked away. Don’t stay hidden forever — search the other houses.',
     ],
   },
   overdrive: {

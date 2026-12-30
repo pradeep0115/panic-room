@@ -252,12 +252,12 @@ console.log('Horror levels');
 console.log('Wall-climb exploit');
 {
   const lv = ALL_LEVELS.find((l) => l.id === 'w1-l1')!; const sim = createSim(lv);
-  const crate = { x: 9.5, y: 8.5 }; // crate right next to the wall column at x=10
+  const crate = { x: 10.5, y: 16.5 }; // crate right next to House 1 south wall at y=15
   sim.player.x = crate.x; sim.player.y = crate.y; sim.player.z = 1.0; sim.player.grounded = true; sim.phase = 'playing';
-  let maxX = 0, onWall = false;
-  for (let i = 0; i < 360; i++) { step(sim, { mx: 1, my: 0, jump: i % 20 < 2, interact: false }, 1 / 60); maxX = Math.max(maxX, sim.player.x); const c = sim.cells[Math.floor(sim.player.y)]?.[Math.floor(sim.player.x)]; if (c && c.kind === 'wall') onWall = true; if (sim.phase !== 'playing') break; }
+  let onWall = false;
+  for (let i = 0; i < 360; i++) { step(sim, { mx: 0, my: -1, jump: i % 20 < 2, interact: false }, 1 / 60); const c = sim.cells[Math.floor(sim.player.y)]?.[Math.floor(sim.player.x)]; if (c && c.kind === 'wall') onWall = true; if (sim.phase !== 'playing') break; }
   ok(!onWall, 'a player hopping from a crate can never enter a wall cell (no standing on walls)');
-  ok(topOf(sim.cells[8][10]) === Infinity, 'wall cells are solid at any height');
+  ok(topOf(sim.cells[15][10]) === Infinity, 'wall cells are solid at any height');
 }
 
 console.log('Regressions & new systems');
@@ -399,22 +399,53 @@ console.log('Action mechanics, Stalker AI, EMP Pulse, Overseer AI, Modes & Armor
   ok(ms.length === 3 && new Set(ms.map((m) => m.kind)).size === 3, 'Daily Missions generate 3 distinct tasks');
   ok(runCoins(3, 0, 2, 3, true) > runCoins(3, 0, 2, 3, false) && TRAILS.length === 6 && BEAMS.length === 6 && SHOP_SKINS.length === 5, 'Coin rewards and Armory catalog verified');
 
-  // Floors 01..100, Jump Pads, Turbo Boosts, Quantum Warps, Proximity Mines, Chaos Anomalies & Overdrive
+  // Floors 01..100, Big Multi-House Compounds, Safe Hiding Spots, Backward Hidden Warp Traps, Mines & Chaos
   ok(floorNumber(ALL_LEVELS[0].id) === 1 && floorNumber(ALL_LEVELS[ALL_LEVELS.length - 1].id) === 100, 'floorNumber maps all 100 levels cleanly to Floors 01..100');
+  const first10Big = ALL_LEVELS.slice(0, 10).every((lv) => lv.width >= 54 && lv.height >= 36 && (lv.houses?.length ?? 0) === 6);
+  ok(first10Big, 'Floors 01..10 are massive 58x40 multi-house compounds with 6 enterable buildings each');
+  const expandedCount = ALL_LEVELS.slice(10).filter((lv) => (lv.houses?.length ?? 0) >= 2).length;
+  ok(expandedCount >= 60, `Worlds 3..11 automatically expanded with enterable side houses (${expandedCount}/90)`);
+
   const sg = createSim(ALL_LEVELS.find((l) => l.id === 'w2-l2')!, { enableStalker: true, enableGadgets: true, enableMines: true, enableWarps: true, enableChaos: true });
   sg.phase = 'playing';
-  ok(sg.jumpPads.length >= 1 && sg.warps.length === 2 && sg.mines.length >= 1, `crazy floor gadgets spawned (jp=${sg.jumpPads.length}, warps=${sg.warps.length}, mines=${sg.mines.length})`);
+  ok(sg.jumpPads.length >= 1 && sg.warps.length >= 2 && sg.mines.length >= 1 && sg.safeSpots.length >= 5, `big compound gadgets & safe spots spawned (jp=${sg.jumpPads.length}, warps=${sg.warps.length}, mines=${sg.mines.length}, safeSpots=${sg.safeSpots.length})`);
   // Test Anti-Grav Jump Pad launch (must survive !inp.jump!)
   const jp0 = sg.jumpPads[0];
   sg.player.x = jp0.x; sg.player.y = jp0.y; sg.player.z = 0;
   step(sg, IDLE, 1 / 60);
   ok(sg.player.vz > 10.5, 'Anti-Gravity Jump Pad launches player sky-high without holding jump', `vz=${sg.player.vz}`);
-  // Test Hidden Trap Teleporter starts concealed and reveals + warps on ambush!
+  // Test Hidden Trap Teleporters: NEVER shortcut toward exit — ALWAYS yank player strictly FARTHER from exit!
+  const ex0 = sg.exits[0];
+  const allWarpsBackward = sg.warps.every((w) => Math.hypot(w.toX - ex0.x, w.toY - ex0.y) > Math.hypot(w.x - ex0.x, w.y - ex0.y) + 2.0);
+  ok(allWarpsBackward, 'EVERY Hidden Trap Teleporter yanks player strictly FARTHER from the exit (never an easy clear!)');
   const wp0 = sg.warps[0];
   ok(wp0.revealed === false, 'Trap Teleporter starts completely hidden (unrevealed)');
   sg.player.x = wp0.x; sg.player.y = wp0.y; sg.player.z = 0; sg.player.vz = 0; sg.player.warpCd = 0;
   step(sg, IDLE, 1 / 60);
-  ok(Math.hypot(sg.player.x - wp0.toX, sg.player.y - wp0.toY) < 0.25 && wp0.revealed === true && sg.player.warpCd > 1.5, 'Hidden Trap Teleporter ambushes, warps, and reveals on step');
+  ok(Math.hypot(sg.player.x - wp0.toX, sg.player.y - wp0.toY) < 0.25 && wp0.revealed === true && sg.player.warpCd > 1.5, 'Hidden Trap Teleporter ambushes, warps backward, and reveals on step');
+  // Test House Exploration Discovery!
+  const h0 = sg.houses[0];
+  sg.player.x = h0.x0 + 2.5; sg.player.y = h0.y0 + 2.5; sg.player.z = 0;
+  step(sg, IDLE, 1 / 60);
+  ok(h0.visited && sg.housesVisited >= 1 && sg.currentHouse === h0.name, 'Stepping inside a house tracks discovery & displays house name');
+  // Test Safe Hiding Locker protects player from an attacking Cyber-Stalker!
+  const sp0 = sg.safeSpots[0];
+  sg.player.x = sp0.x + Math.cos(sp0.yaw) * 0.6;
+  sg.player.y = sp0.y + Math.sin(sp0.yaw) * 0.6;
+  sg.player.z = 0;
+  sg.stalker!.x = sp0.x + Math.cos(sp0.yaw) * 1.4;
+  sg.stalker!.y = sp0.y + Math.sin(sp0.yaw) * 1.4;
+  sg.stalker!.state = 'chase';
+  sg.stalker!.stunT = 0;
+  step(sg, { ...IDLE, interact: true }, 1 / 60);
+  ok(sg.player.hiding && sp0.occupied && (sg.stalker!.state as string) === 'search', 'Safe Locker hides player & forces chasing Stalker into search state', `hiding=${sg.player.hiding} st=${sg.stalker!.state}`);
+  // Even if Stalker stands right on top of the locker, player MUST survive safely while hiding!
+  sg.stalker!.x = sp0.x; sg.stalker!.y = sp0.y;
+  for (let i = 0; i < 60; i++) step(sg, IDLE, 1 / 60);
+  ok(sg.phase === 'playing' && sg.player.hiding, 'Stalker CANNOT kill or spot player inside a Safe Hiding Spot');
+  // Exit locker cleanly with interact
+  step(sg, { ...IDLE, interact: true }, 1 / 60);
+  ok(!sg.player.hiding && !sp0.occupied, 'Player cleanly exits Safe Hiding Spot on interact');
   // Test 12 Distinct Real-World Biomes rotate across consecutive Floors (including outdoor Park & Rainy Alley!)
   const first12 = new Set(Array.from({ length: 12 }, (_, i) => biomeForFloor(i + 1).id));
   ok(first12.size === 12 && Object.keys(BIOMES).length === 12 && BIOMES.park.outdoor && BIOMES.courtyard.rain, '12 unique real-world floor biomes verified (Lab, Library, Supermarket, Outdoor Park, Armory, Classroom, Hospital, etc.)');
