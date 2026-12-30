@@ -371,26 +371,44 @@ function buildFloorGadgets(s: Sim, opts: SimOpts) {
   if (safeFlat.length < 4) return;
   safeFlat.sort((a, b) => a.dStart - b.dStart);
 
-  // 1. Anti-Gravity Jump Pads (2 per floor when gadgets enabled)
+  const flatOpenNeighbors = (cx: number, cy: number) => {
+    const ix = Math.floor(cx), iy = Math.floor(cy);
+    let n = 0;
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nb = s.cells[iy + dy]?.[ix + dx];
+      if (nb && nb.kind === 'floor' && nb.top === 0 && nb.ch !== 'C' && nb.ch !== 'R' && nb.ch !== 'D') n++;
+    }
+    return n;
+  };
+
+  // 1. Anti-Gravity Jump Pads (only on wide safe interior tiles with 4 flat floor neighbors so humans never get launched into void pits!)
   if (opts.enableGadgets) {
+    const wideFlat = safeFlat.filter((c) => flatOpenNeighbors(c.x, c.y) === 4);
     for (const frac of [0.22, 0.68]) {
-      const cand = safeFlat[Math.floor(safeFlat.length * frac)];
+      const cand = wideFlat[Math.floor(wideFlat.length * frac)];
       if (!cand || used.has(key(cand.x, cand.y))) continue;
       if (s.jumpPads.some((j) => dist(j.x, j.y, cand.x, cand.y) < 4.5)) continue;
       s.jumpPads.push({ x: cand.x, y: cand.y, cd: 0 });
       used.add(key(cand.x, cand.y));
     }
-    // 2. Speed-Boost Overdrive Strips (pointing down open 3-tile corridors!)
+    // 2. Speed-Boost Overdrive Strips (pointing down open 4-tile flat corridors flowing forward toward the exit!)
+    const ex0 = s.exits[0];
     for (const cand of safeFlat) {
       if (s.boosts.length >= 2) break;
-      if (used.has(key(cand.x, cand.y))) continue;
+      if (used.has(key(cand.x, cand.y)) || flatOpenNeighbors(cand.x, cand.y) < 3) continue;
       if (s.boosts.some((b) => dist(b.x, b.y, cand.x, cand.y) < 5.5)) continue;
       const ix = Math.floor(cand.x), iy = Math.floor(cand.y);
-      for (const [dx, dy, yaw] of [[1, 0, 0], [0, 1, Math.PI / 2], [-1, 0, Math.PI], [0, -1, -Math.PI / 2]] as [number, number, number][]) {
+      for (const [dx, dy, yaw] of [[1, 0, 0], [0, 1, Math.PI / 2], [0, -1, -Math.PI / 2], [-1, 0, Math.PI]] as [number, number, number][]) {
+        if (ex0) {
+          const toExX = ex0.x - cand.x, toExY = ex0.y - cand.y;
+          const len = Math.hypot(toExX, toExY) || 1;
+          if ((dx * toExX + dy * toExY) / len < 0.45) continue;
+        }
         const c1 = s.cells[iy + dy]?.[ix + dx];
         const c2 = s.cells[iy + dy * 2]?.[ix + dx * 2];
         const c3 = s.cells[iy + dy * 3]?.[ix + dx * 3];
-        if (c1?.kind === 'floor' && c1.top === 0 && c2?.kind === 'floor' && c2.top === 0 && c3?.kind === 'floor' && c3.top === 0) {
+        const c4 = s.cells[iy + dy * 4]?.[ix + dx * 4];
+        if (c1?.kind === 'floor' && c1.top === 0 && c1.ch === '#' && c2?.kind === 'floor' && c2.top === 0 && c2.ch === '#' && c3?.kind === 'floor' && c3.top === 0 && c3.ch === '#' && c4?.kind === 'floor' && c4.top === 0 && c4.ch === '#') {
           s.boosts.push({ x: cand.x, y: cand.y, dx, dy, yaw, cd: 0 });
           used.add(key(cand.x, cand.y));
           break;
@@ -399,12 +417,14 @@ function buildFloorGadgets(s: Sim, opts: SimOpts) {
     }
   }
 
-  // 3. HIDDEN ONE-WAY TRAP TELEPORTERS: NEVER shortcut toward the exit!
-  // Every trap tile lurks invisibly mid/late in the compound and yanks the player BACKWARD
+  // 3. HIDDEN ONE-WAY TRAP TELEPORTERS: NEVER shortcut toward the exit, NEVER clog 1-tile bottlenecks!
+  // Every trap tile lurks invisibly in wide mid/late rooms/halls and yanks the player BACKWARD
   // strictly FARTHER away from the real exit (into dark early streets or distant rooms).
   if (opts.enableWarps && safeFlat.length >= 8 && s.exits.length > 0) {
     const ex = s.exits[0];
-    const byExitAsc = [...safeFlat].sort((u, v) => dist(u.x, u.y, ex.x, ex.y) - dist(v.x, v.y, ex.x, ex.y));
+    const spacious = safeFlat.filter((c) => flatOpenNeighbors(c.x, c.y) >= 3);
+    const pool = spacious.length >= 6 ? spacious : safeFlat;
+    const byExitAsc = [...pool].sort((u, v) => dist(u.x, u.y, ex.x, ex.y) - dist(v.x, v.y, ex.x, ex.y));
     const byExitDesc = [...byExitAsc].reverse();
     const maxWarps = s.w >= 48 ? 4 : 2;
     const trapFracs = s.w >= 48 ? [0.12, 0.28, 0.44, 0.58] : [0.22, 0.42];
@@ -438,13 +458,14 @@ function buildFloorGadgets(s: Sim, opts: SimOpts) {
     }
   }
 
-  // 4. Proximity Blast Mines (placed on wide open tiles >= 4.2 tiles from start/exit)
+  // 4. Proximity Blast Mines (placed on spacious open tiles >= 4.2 tiles from start/exit so humans can always dodge!)
   if (opts.enableMines) {
+    const minePool = safeFlat.filter((c) => flatOpenNeighbors(c.x, c.y) >= 3);
     const maxMines = s.w >= 48 ? 5 : 3;
     const mineFracs = s.w >= 48 ? [0.24, 0.42, 0.58, 0.72, 0.84] : [0.38, 0.56, 0.78];
     for (const frac of mineFracs) {
       if (s.mines.length >= maxMines) break;
-      const cand = safeFlat[Math.floor(safeFlat.length * frac)];
+      const cand = minePool[Math.floor(minePool.length * frac)];
       if (!cand || used.has(key(cand.x, cand.y))) continue;
       if (cand.dStart < 4.2 || nearSpecial(cand.x, cand.y, 3.8)) continue;
       if (s.mines.some((m) => dist(m.x, m.y, cand.x, cand.y) < 4.8)) continue;
@@ -844,9 +865,11 @@ function movePlayer(s: Sim, inp: Input, dt: number) {
     }
     if (Math.random() < 0.7) spawn(s, 1, p.x, p.y, p.z + 0.3, s.overdriveT > 0 ? '#ffd84a' : s.trailColor, 0.7, 0.5, 2.5);
   } else if (p.boostT > 0) {
-    // Turbo Overdrive Strip surge with subtle steering control!
-    p.vx = (p.boostX * 0.75 + mx * 0.35) * runSpd * 1.92;
-    p.vy = (p.boostY * 0.75 + my * 0.35) * runSpd * 1.92;
+    // Turbo Overdrive Strip surge with FULL player steering control (never shoves you into a wall!)
+    const bx = mag > 0.2 ? mx / mag : p.boostX;
+    const by = mag > 0.2 ? my / mag : p.boostY;
+    p.vx = bx * runSpd * 1.75;
+    p.vy = by * runSpd * 1.75;
     if (Math.random() < 0.65) spawn(s, 1, p.x, p.y, p.z + 0.2, '#ffd84a', 1.4, 0.8, 2.4);
   } else {
     const accel = p.grounded ? 40 : 22;
@@ -1179,11 +1202,11 @@ const ANOMALY_POOL: { kind: AnomalyKind; label: string; sub: string }[] = [
 function updateFloorGadgetsAndChaos(s: Sim, dt: number) {
   const p = s.player;
 
-  // 1. Anti-Gravity Jump Pads (catapults player sky-high over lasers/blades & onto high blocks!)
+  // 1. Anti-Gravity Jump Pads (catapults player sky-high; 1.65s cooldown prevents endless pogo-bounce on landing!)
   for (const jp of s.jumpPads) {
     if (jp.cd > 0) jp.cd = Math.max(0, jp.cd - dt);
     if (!p.hiding && jp.cd <= 0 && dist(p.x, p.y, jp.x, jp.y) < 0.56 && p.z < 0.35) {
-      jp.cd = 0.6;
+      jp.cd = 1.65;
       p.vz = 11.4;
       p.grounded = false;
       p.coyote = 0;
@@ -1193,15 +1216,14 @@ function updateFloorGadgetsAndChaos(s: Sim, dt: number) {
     }
   }
 
-  // 2. Speed-Boost Overdrive Strips (rockets player down open corridors!)
+  // 2. Speed-Boost Overdrive Strips (rockets player smoothly in their chosen movement direction!)
   for (const bp of s.boosts) {
     if (bp.cd > 0) bp.cd = Math.max(0, bp.cd - dt);
     if (!p.hiding && bp.cd <= 0 && dist(p.x, p.y, bp.x, bp.y) < 0.58 && p.z < 0.35) {
-      bp.cd = 0.85;
+      bp.cd = 1.4;
       p.boostT = 0.65;
       p.boostX = bp.dx;
       p.boostY = bp.dy;
-      p.face = bp.yaw;
       sfx(s, 'boost', '[turbo boost]', 16);
       s.rings.push({ x: bp.x, y: bp.y, z: 0.06, maxR: 1.35, col: '#ffd84a', t: 0, dur: 0.3 });
       spawn(s, 12, bp.x, bp.y, 0.25, '#ffd84a', 3.0, 1.8, 2.5);
@@ -1209,10 +1231,12 @@ function updateFloorGadgetsAndChaos(s: Sim, dt: number) {
   }
 
   // 3. HIDDEN ONE-WAY TRAP TELEPORTERS (completely invisible until sprung — ALWAYS drag you BACKWARD away from the exit!)
-  if (!p.hiding && p.warpCd <= 0 && p.z < 0.5) {
+  // Each trap ambushes ONCE per attempt (leaving a glowing cracked scar so players never get stuck in an infinite loop!),
+  // and pauses during Lockdown panic so a closed blast door can never soft-lock an escape!
+  if (!p.hiding && !s.panic.active && p.warpCd <= 0 && p.z < 0.5) {
     for (const wp of s.warps) {
+      if (wp.revealed) continue;
       if (dist(p.x, p.y, wp.x, wp.y) < 0.52) {
-        const surprise = !wp.revealed;
         wp.revealed = true;
         p.warpCd = 2.6;
         s.rings.push({ x: wp.x, y: wp.y, z: 0.12, maxR: 2.0, col: '#ff2e55', t: 0, dur: 0.42 });
@@ -1224,13 +1248,11 @@ function updateFloorGadgetsAndChaos(s: Sim, dt: number) {
         s.tension = Math.max(s.tension, 3.4);
         s.rings.push({ x: wp.toX, y: wp.toY, z: 0.12, maxR: 2.2, col: '#c048ff', t: 0, dur: 0.45 });
         spawn(s, 24, wp.toX, wp.toY, 0.6, '#c048ff', 3.8, 3.4, 3.0);
-        s.shake = Math.max(s.shake, surprise ? 0.62 : 0.34);
-        sfx(s, surprise ? 'warp-trap' : 'warp', '[CURSED WARP TRAP!]', [35, 20, 65]);
+        s.shake = Math.max(s.shake, 0.62);
+        sfx(s, 'warp-trap', '[CURSED WARP TRAP!]', [35, 20, 65]);
         alertStalkerNoise(s, wp.toX, wp.toY, 18);
-        if (surprise) {
-          banner(s, 'HIDDEN WARP TRAP!', 'prank', 2200, 'The floor tore open and dragged you back into the dark!');
-          emit(s, { t: 'scare', kind: 'warp' });
-        }
+        banner(s, 'HIDDEN WARP TRAP!', 'prank', 2200, 'The floor tore open and dragged you back into the dark!');
+        emit(s, { t: 'scare', kind: 'warp' });
         emit(s, { t: 'overseer', trigger: 'warp' });
         break;
       }

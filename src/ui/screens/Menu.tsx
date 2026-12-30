@@ -173,7 +173,14 @@ export function Menu({ nav, play, playDaily, playEndless }: { nav: (s: string) =
   const allSkins = [...SKINS, ...SHOP_SKINS];
   const skin = allSkins.find((k) => k.id === save.character) ?? SKINS[0];
   const cont = continueTarget(save);
-  const started = totalCleared(save) > 0;
+  const contFloor = floorNumber(cont);
+  const contLvl = getLevel(cont);
+  const contBiome = biomeForFloor(contFloor);
+  const cleared = totalCleared(save);
+  const started = cleared > 0;
+  const totalStars = Object.values(save.levels).reduce((a, rec) => a + (rec.bestStars ?? 0), 0);
+  const maxStars = ALL_LEVELS.length * 3;
+  const pctDone = Math.round((cleared / ALL_LEVELS.length) * 100);
   const daily = dailyChallengeFor();
   const today = todayKey();
   const dailyDone = save.lastDailyDate === today;
@@ -185,64 +192,120 @@ export function Menu({ nav, play, playDaily, playEndless }: { nav: (s: string) =
   const has3d = webglSupported();
 
   return (
-    <div className="menu">
+    <div className="menu dash">
       {has3d ? (
         <MenuScene3D skin={{ body: skin.body, accent: skin.accent }} sex={save.settings.avatar} beamCol={beamCol} reduced={save.settings.reducedFlash} />
       ) : (
         <Backdrop reduced={save.settings.reducedFlash} />
       )}
       <div className="menuScrim" aria-hidden="true" />
-      <div className="menuGrid">
-        <section className="hero">
-          <h1 className="logo small"><span>PANIC</span><span>ROOM</span></h1>
-          <div className="playerCard">
-            <div className="av big" style={{ background: AVATARS[save.avatar] }}>{save.nickname.slice(0, 1).toUpperCase()}</div>
-            <div className="pc">
-              <b>{save.nickname} <span className="coinPill">◈ {save.coins}</span></b>
-              <span className="rank">{r.name} · {rp} RP{save.dailyStreak > 0 ? ` · 🔥 ${save.dailyStreak}d` : ''}</span>
-              <div className="meter"><i style={{ width: `${r.next ? ((rp - r.floor) / (r.ceil - r.floor)) * 100 : 100}%` }} /></div>
-              <small>{totalCleared(save)}/{ALL_LEVELS.length} levels · best {fmtTime(save.stats.longestSurvival || null)} · ∞ {save.endlessBestRooms} rooms</small>
+      <div className="dashShell">
+        {/* Top Command Dashboard Bar */}
+        <header className="dashTop">
+          <div className="dashTitle">
+            <h1 className="logo small"><span>PANIC</span><span>ROOM</span></h1>
+            <span className="dashSub">COMMAND DASHBOARD</span>
+          </div>
+          <div className="dashTopRight">
+            <TokenBar />
+            <button type="button" className="homePillBtn" onClick={() => { audio.play('ui-click'); nav('home'); }}>🏠 HOME PAGE</button>
+          </div>
+        </header>
+
+        {/* Live Telemetry KPI Strip */}
+        <div className="dashKpis" aria-label="Player dashboard stats">
+          <div className="dashKpi">
+            <small>CAMPAIGN PROGRESS</small>
+            <b>{cleared}/{ALL_LEVELS.length} <em>({pctDone}%)</em></b>
+            <div className="meter"><i style={{ width: `${pctDone}%` }} /></div>
+          </div>
+          <div className="dashKpi">
+            <small>STARS &amp; RANK</small>
+            <b>★ {totalStars}/{maxStars} <em>· {r.name}</em></b>
+            <div className="meter"><i style={{ width: `${r.next ? ((rp - r.floor) / (r.ceil - r.floor)) * 100 : 100}%` }} /></div>
+          </div>
+          <div className="dashKpi">
+            <small>SURVIVAL &amp; STREAK</small>
+            <b>∞ {save.endlessBestRooms} Rooms <em>{save.dailyStreak > 0 ? `· 🔥 ${save.dailyStreak}d` : '· Daily Ready'}</em></b>
+            <span className="dashKpiSub">Best run: {fmtTime(save.stats.longestSurvival || null)} · {save.stats.totalDeaths} deaths</span>
+          </div>
+          <div className="dashKpi deploy" style={{ ['--bc' as any]: contBiome.accent }}>
+            <small>NEXT DEPLOYMENT · FLOOR {String(contFloor).padStart(2, '0')}</small>
+            <b>{contBiome.short.toUpperCase()} · {contLvl?.name ?? 'Bio-Lab'}</b>
+            <span className="dashKpiSub">{contLvl?.houses?.length ? `${contLvl.houses.length} Houses · Safe Lockers` : 'Multi-Wing Sector'} · Target {contLvl?.timeTarget ?? 68}s</span>
+          </div>
+        </div>
+
+        {/* Main 2-Column Command Grid */}
+        <div className="dashMain">
+          <section className="hero dashLeft">
+            <div className="playerCard">
+              <div className="av big" style={{ background: AVATARS[save.avatar] }}>{save.nickname.slice(0, 1).toUpperCase()}</div>
+              <div className="pc">
+                <b>{save.nickname} <span className="coinPill">◈ {save.coins}</span></b>
+                <span className="rank">{r.name} · {rp} RP{save.dailyStreak > 0 ? ` · 🔥 ${save.dailyStreak}d` : ''}</span>
+                <div className="meter"><i style={{ width: `${r.next ? ((rp - r.floor) / (r.ceil - r.floor)) * 100 : 100}%` }} /></div>
+                <small>{cleared}/{ALL_LEVELS.length} floors · ★ {totalStars} stars · ∞ {save.endlessBestRooms} endless</small>
+              </div>
+              <Runner body={skin.body} accent={skin.accent} size={56} />
             </div>
-            <Runner body={skin.body} accent={skin.accent} size={56} />
-          </div>
-          <div><TokenBar /></div>
-          <div className="missionsCard">
-            <div className="mHead"><b>DAILY MISSIONS</b><small className="muted">Earn ◈ Coins for Armory</small></div>
-            {missions.map((m) => {
-              const cur = Math.min(m.target, mProg[m.id] ?? 0);
-              const claimed = !!mClaim[m.id];
-              const ready = cur >= m.target && !claimed;
-              return (
-                <div key={m.id} className="mRow">
-                  <div className="mInfo">
-                    <span>{m.title}</span>
-                    <small className="muted">{cur}/{m.target}</small>
+
+            <div className="missionsCard">
+              <div className="mHead"><b>DAILY MISSIONS</b><small className="muted">Earn ◈ Coins for Armory</small></div>
+              {missions.map((m) => {
+                const cur = Math.min(m.target, mProg[m.id] ?? 0);
+                const claimed = !!mClaim[m.id];
+                const ready = cur >= m.target && !claimed;
+                return (
+                  <div key={m.id} className="mRow">
+                    <div className="mInfo">
+                      <span>{m.title}</span>
+                      <small className="muted">{cur}/{m.target}</small>
+                    </div>
+                    {claimed ? (
+                      <span className="mDone">✓ CLAIMED</span>
+                    ) : ready ? (
+                      <button type="button" className="dailyBtn" onClick={() => { if (claimMission(m.id) > 0) audio.play('ui-achieve'); }}>+{m.reward} ◈</button>
+                    ) : (
+                      <span className="mRew">+{m.reward} ◈</span>
+                    )}
                   </div>
-                  {claimed ? (
-                    <span className="mDone">✓ CLAIMED</span>
-                  ) : ready ? (
-                    <button type="button" className="dailyBtn" onClick={() => { if (claimMission(m.id) > 0) audio.play('ui-achieve'); }}>+{m.reward} ◈</button>
-                  ) : (
-                    <span className="mRew">+{m.reward} ◈</span>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </section>
-        <nav className="menuBtns" aria-label="main menu">
-          <Btn kind="primary" sub={started ? `Floor ${String(floorNumber(cont)).padStart(2, '0')} · ${getLevel(cont)?.name}` : 'Floor 01 · Entry Hall'} onClick={() => play(cont)}>CONTINUE</Btn>
-          <Btn kind="arcade" sub={dailyDone ? `Cleared · 🔥 ${save.dailyStreak}d` : `${daily.modifierName} · Free`} onClick={() => playDaily?.()}>🔥 DAILY CHALLENGE</Btn>
-          <Btn kind="arcade" sub={`1 Life · Best ${save.endlessBestRooms} rooms`} onClick={() => playEndless?.()}>∞ ENDLESS</Btn>
-          <Btn onClick={() => play(ALL_LEVELS[0].id)}>PLAY</Btn>
-          <Btn onClick={() => nav('worlds')}>WORLDS</Btn>
-          <Btn onClick={() => nav('levels')}>LEVEL SELECT</Btn>
-          <Btn onClick={() => nav('ranks')}>RANKS</Btn>
-          <Btn onClick={() => nav('ach')}>ACHIEVEMENTS</Btn>
-          <Btn onClick={() => nav('char')}>CHARACTER &amp; ARMORY</Btn>
-          <Btn onClick={() => nav('settings')}>SETTINGS</Btn>
-          <Btn onClick={() => nav('about')}>ABOUT</Btn>
-        </nav>
+                );
+              })}
+            </div>
+
+            <div className="dashSectors">
+              <div className="mHead"><b>SECTOR STATUS ({WORLDS.filter((w) => w.playable && isWorldUnlocked(save, w.id)).length}/{WORLDS.length} UNLOCKED)</b><button type="button" className="homeMiniBtn" onClick={() => nav('worlds')}>ALL WORLDS →</button></div>
+              <div className="dashSectorPills">
+                {WORLDS.slice(0, 6).map((w) => {
+                  const done = w.levels.filter((l) => save.levels[l.id]?.cleared).length;
+                  const open = w.playable && isWorldUnlocked(save, w.id);
+                  return (
+                    <button key={w.id} type="button" className={`dashSecChip ${open ? 'open' : 'lock'}`} style={{ ['--wc' as any]: w.palette.accent }} onClick={() => nav('levels')}>
+                      <b>{w.name.replace(/^The /, '')}</b>
+                      <small>{open ? `${done}/${w.levels.length}` : '🔒'}</small>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </section>
+
+          <nav className="menuBtns dashNav" aria-label="main menu">
+            <Btn kind="primary" sub={started ? `Floor ${String(contFloor).padStart(2, '0')} · ${contBiome.short} — ${contLvl?.name}` : `Floor 01 · ${contBiome.short} — ${contLvl?.name ?? 'Bio-Lab Compound'}`} onClick={() => play(cont)}>CONTINUE</Btn>
+            <Btn kind="arcade" sub={dailyDone ? `Cleared · 🔥 ${save.dailyStreak}d` : `${daily.modifierName} · Free`} onClick={() => playDaily?.()}>🔥 DAILY CHALLENGE</Btn>
+            <Btn kind="arcade" sub={`1 Life · Best ${save.endlessBestRooms} rooms`} onClick={() => playEndless?.()}>∞ ENDLESS</Btn>
+            <Btn onClick={() => play(ALL_LEVELS[0].id)}>PLAY</Btn>
+            <Btn onClick={() => nav('worlds')}>WORLDS</Btn>
+            <Btn onClick={() => nav('levels')}>LEVEL SELECT</Btn>
+            <Btn onClick={() => nav('ranks')}>RANKS</Btn>
+            <Btn onClick={() => nav('ach')}>ACHIEVEMENTS</Btn>
+            <Btn onClick={() => nav('char')}>CHARACTER &amp; ARMORY</Btn>
+            <Btn onClick={() => nav('settings')}>SETTINGS</Btn>
+            <Btn onClick={() => nav('about')}>ABOUT</Btn>
+            <Btn kind="ghost" onClick={() => nav('home')}>🏠 HOME PAGE</Btn>
+          </nav>
+        </div>
       </div>
     </div>
   );

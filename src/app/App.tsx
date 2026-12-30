@@ -3,7 +3,8 @@ import { audio } from '../game/audio/audio';
 import { input } from '../game/input/input';
 import { useSave } from '../systems/save/save';
 import { GameView } from '../ui/hud/GameView';
-import { Setup, Splash, Welcome } from '../ui/screens/Boot';
+import { Setup, Splash } from '../ui/screens/Boot';
+import { HomePage } from '../ui/screens/Home';
 import { Levels, Menu, Worlds, continueTarget } from '../ui/screens/Menu';
 import { About, Achievements, Character, ErrorScreen, Legal, Ranks } from '../ui/screens/Meta';
 import { SettingsView } from '../ui/screens/Settings';
@@ -17,8 +18,8 @@ const isPortraitPhone = () =>
 
 export function App() {
   const save = useSave();
-  const [scr, setScr] = useState('splash');
-  const scrRef = useRef('splash');
+  const [scr, setScr] = useState(() => (typeof location !== 'undefined' && (location.search.includes('home') || location.hash === '#home') ? 'home' : 'splash'));
+  const scrRef = useRef(scr);
   scrRef.current = scr;
   const stack = useRef([] as string[]);
   const [levelId, setLevelId] = useState('w1-l1');
@@ -152,7 +153,37 @@ export function App() {
   let view: any;
   switch (scr) {
     case 'splash': view = <Splash onDone={() => root(save.firstRunDone ? 'menu' : 'welcome')} />; break;
-    case 'welcome': view = <Welcome onStart={() => go('setup')} onSettings={() => go('settings')} onPrivacy={() => go('privacy')} onTerms={() => go('terms')} />; break;
+    case 'welcome':
+      view = (
+        <HomePage
+          isWelcome
+          onStart={() => go('setup')}
+          onDashboard={() => root('menu')}
+          onPlayNow={(id: string) => play(id, 'campaign')}
+          onPlayDaily={() => play('w1-l1', 'daily')}
+          onLeaderboard={() => go('ranks')}
+          onSettings={() => go('settings')}
+          onAbout={() => go('about')}
+          onPrivacy={() => go('privacy')}
+          onTerms={() => go('terms')}
+        />
+      );
+      break;
+    case 'home':
+      view = (
+        <HomePage
+          onStart={() => go('setup')}
+          onDashboard={() => root('menu')}
+          onPlayNow={(id: string) => play(id, 'campaign')}
+          onPlayDaily={() => play('w1-l1', 'daily')}
+          onLeaderboard={() => go('ranks')}
+          onSettings={() => go('settings')}
+          onAbout={() => go('about')}
+          onPrivacy={() => go('privacy')}
+          onTerms={() => go('terms')}
+        />
+      );
+      break;
     case 'setup': view = <Setup onDone={() => root('menu')} />; break;
     case 'menu': view = <Menu nav={(s: string) => { if (s === 'levels') setWorldSel(undefined); go(s); }} play={(id: string) => play(id, 'campaign')} playDaily={() => play('w1-l1', 'daily')} playEndless={() => play('w1-l1', 'endless')} />; break;
     case 'worlds': view = <Worlds back={back} openWorld={(id: string) => { setWorldSel(id); go('levels'); }} />; break;

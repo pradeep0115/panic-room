@@ -219,4 +219,71 @@ button{font:inherit;color:inherit}
 
 .row.full{flex-direction:column;align-items:stretch}.row.full .rowR{width:100%}
 .tabs{flex-shrink:0}.tabs button{flex-shrink:0}
-@media (max-height:520px) and (orientation:landscape){.minimap{width:104px;height:72px;top:calc(56px + var(--sa-t))}.hudTop .chip{padding:3px 10px}}
+
+/* ---- AAA Player Command Dashboard (.dashShell) ---- */
+.menu.dash{overflow:hidden}
+.dashShell{position:relative;z-index:1;height:100%;display:flex;flex-direction:column;gap:12px;padding:14px 22px;max-width:1180px;margin:0 auto;overflow:auto}
+.dashTop{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:8px 14px;border-radius:14px;background:rgba(7,12,20,.78);backdrop-filter:blur(14px);border:1px solid var(--line)}
+.dashTitle{display:flex;align-items:baseline;gap:12px}.dashTitle .logo.small{flex-direction:row;gap:8px;font-size:clamp(1.35rem,3vw,1.9rem)}
+.dashSub{font-size:.66rem;font-weight:800;letter-spacing:.2em;color:var(--acc);padding:3px 9px;border-radius:999px;background:rgba(79,224,208,.1);border:1px solid rgba(79,224,208,.3)}
+.dashTopRight{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.dashKpis{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.dashKpi{display:flex;flex-direction:column;gap:5px;padding:11px 14px;border-radius:14px;background:rgba(9,15,24,.82);backdrop-filter:blur(12px);border:1px solid var(--line);box-shadow:inset 0 1px 0 rgba(255,255,255,.06),0 8px 24px rgba(0,0,0,.38)}
+.dashKpi small{font-size:.62rem;font-weight:800;letter-spacing:.14em;color:var(--mute)}
+.dashKpi b{font-size:1rem;letter-spacing:.04em;color:#f2f8ff}.dashKpi b em{font-style:normal;font-size:.76rem;color:var(--acc);font-weight:700}
+.dashKpiSub{font-size:.68rem;color:var(--mute)}
+.dashKpi.deploy{border-color:color-mix(in srgb,var(--bc,#4fe0d0) 48%,transparent);background:linear-gradient(135deg,rgba(10,20,30,.9),rgba(16,12,24,.86))}
+.dashMain{display:grid;grid-template-columns:minmax(290px,450px) 1fr;gap:16px;align-items:start;flex:1;min-height:0}
+.dashLeft{gap:12px}.dashLeft .playerCard,.dashLeft .missionsCard{max-width:none;width:100%}
+.dashSectors{display:flex;flex-direction:column;gap:8px;padding:11px 14px;border-radius:14px;background:var(--panel);backdrop-filter:blur(12px);border:1px solid var(--line)}
+.dashSectorPills{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.dashSecChip{display:flex;justify-content:space-between;align-items:center;gap:6px;padding:7px 9px;border-radius:9px;border:1px solid rgba(255,255,255,.12);border-left:3px solid var(--wc,var(--acc));background:rgba(10,17,26,.85);cursor:pointer;text-align:left;transition:border-color .14s,transform .12s}
+.dashSecChip:hover{border-color:var(--wc,var(--acc));transform:translateY(-1px)}.dashSecChip.lock{opacity:.55}
+.dashSecChip b{font-size:.68rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.dashSecChip small{font-size:.64rem;color:var(--mute);font-weight:800}
+.dashNav{grid-template-columns:repeat(2,1fr);gap:9px;align-content:start}
+.dashNav .btn:last-child{grid-column:1/-1}
+
+/* ---- Public Showcase Home Page (.homeWrap) ---- */
+.homeWrap{position:absolute;inset:0;overflow:hidden;background:#04070c}
+.homeScrim{position:fixed;inset:0;pointer-events:none;background:linear-gradient(180deg,rgba(4,7,12,.58),rgba(4,7,12,.84) 42%,rgba(4,7,12,.95) 100%);z-index:0}
+.homeScroll{position:relative;z-index:1;height:100%;overflow-y:auto;padding:0 var(--sa-r) calc(34px + var(--sa-b)) var(--sa-l);scroll-behavior:smooth}
+.homeNav{position:sticky;top:0;z-index:10;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:calc(10px + var(--sa-t)) 22px 10px;background:rgba(6,10,16,.84);backdrop-filter:blur(16px);border-bottom:1px solid var(--line)}
+.homeBrand{display:flex;align-items:center;gap:10px}.homeDot{width:10px;height:10px;border-radius:50%;background:var(--bad);box-shadow:0 0 12px var(--bad)}.homeBrand b{letter-spacing:.18em;font-size:1.05rem}.homeBrand em{font-style:normal;color:var(--bad)}.homeBrand small{font-size:.62rem;letter-spacing:.16em;color:var(--mute);padding-left:6px;border-left:1px solid var(--line)}
+.homeLinks{display:flex;gap:4px;flex-wrap:wrap}.homeLinks button{background:none;border:0;padding:6px 10px;border-radius:8px;color:var(--mute);font-size:.72rem;font-weight:800;letter-spacing:.12em;cursor:pointer;transition:color .14s,background .14s}.homeLinks button:hover{color:var(--ink);background:rgba(79,224,208,.1)}
+.homeNavCta{display:flex;align-items:center;gap:8px}
+.homePillBtn{padding:7px 14px;min-height:36px;border-radius:999px;border:1px solid rgba(79,224,208,.4);background:rgba(12,24,34,.85);color:#d8f8f5;font-size:.72rem;font-weight:800;letter-spacing:.1em;cursor:pointer;transition:transform .12s,border-color .14s,box-shadow .16s}
+.homePillBtn:hover{border-color:var(--acc);transform:translateY(-1px);box-shadow:0 4px 16px rgba(79,224,208,.25)}
+.homePillBtn.primary{background:linear-gradient(180deg,#64f2e2,#25b2a4);color:#031d1a;border-color:#93faf0}
+.homeMiniBtn{padding:5px 11px;border-radius:999px;border:1px solid rgba(79,224,208,.35);background:rgba(79,224,208,.1);color:var(--acc);font-size:.66rem;font-weight:800;letter-spacing:.1em;cursor:pointer}
+.homeHero{max-width:1100px;margin:0 auto;padding:42px 22px 26px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:16px}
+.homeBadgeRow{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+.homeLiveBadge{padding:4px 11px;border-radius:999px;background:rgba(79,224,208,.1);border:1px solid rgba(79,224,208,.32);color:#9bf7ee;font-size:.66rem;font-weight:800;letter-spacing:.14em}
+.homeTitle{font-size:clamp(2.6rem,7.8vw,5.2rem);font-weight:950;letter-spacing:.16em;line-height:.95;text-shadow:0 0 36px rgba(255,59,74,.45)}.homeTitle .red{color:var(--bad)}
+.homeSubtitle{max-width:740px;font-size:clamp(.92rem,2vw,1.1rem);line-height:1.55;color:#cfe0ee}.homeSubtitle strong{color:#fff}
+.homeHeroActions{display:flex;gap:12px;flex-wrap:wrap;justify-content:center;margin-top:6px}.homeHeroActions .btn{min-width:200px}
+.homeKpiStrip{width:100%;display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin-top:16px}
+.homeKpi{padding:14px 10px;border-radius:14px;background:rgba(9,16,25,.8);backdrop-filter:blur(10px);border:1px solid var(--line);display:flex;flex-direction:column;gap:3px}
+.homeKpi b{font-size:1.45rem;color:var(--acc);letter-spacing:.04em}.homeKpi span{font-size:.62rem;font-weight:800;letter-spacing:.13em;color:var(--mute)}
+.homeSection{max-width:1100px;margin:0 auto;padding:26px 22px}
+.homeSecHead{text-align:center;margin-bottom:18px}.homeSecHead small{display:block;font-size:.68rem;font-weight:800;letter-spacing:.2em;color:var(--acc);margin-bottom:4px}.homeSecHead h2{font-size:clamp(1.2rem,3vw,1.8rem);letter-spacing:.14em}
+.homeFeatureGrid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.homeFeatCard{padding:16px;border-radius:16px;background:var(--panel);backdrop-filter:blur(12px);border:1px solid var(--line);display:flex;flex-direction:column;gap:8px;box-shadow:inset 0 1px 0 rgba(255,255,255,.06),0 10px 26px rgba(0,0,0,.38)}
+.homeFeatTop{display:flex;align-items:center;justify-content:space-between}.homeFeatIcon{font-size:1.4rem}.homeFeatTop small{font-size:.62rem;font-weight:800;letter-spacing:.14em;color:var(--acc);padding:2px 8px;border-radius:999px;background:rgba(79,224,208,.1);border:1px solid rgba(79,224,208,.25)}
+.homeFeatCard h3{font-size:.96rem;letter-spacing:.05em}.homeFeatCard p{font-size:.82rem;line-height:1.48;color:#c2d4e3}
+.homeBiomeGrid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.homeBiomeCard{padding:12px;border-radius:14px;background:rgba(9,15,24,.84);border:1px solid var(--line);border-top:3px solid var(--bc,var(--acc));display:flex;flex-direction:column;gap:7px}
+.homeBiomeSwatch{display:flex;height:14px;border-radius:6px;overflow:hidden}.homeBiomeSwatch i{flex:1}
+.homeBiomeMeta{display:flex;justify-content:space-between;align-items:center;font-size:.62rem;font-weight:800;letter-spacing:.1em}.homeBiomeNum{color:var(--bc,var(--acc))}.homeBiomeEnv{color:var(--mute)}
+.homeBiomeCard h4{font-size:.84rem;letter-spacing:.04em}
+.homeTwoCol{display:grid;grid-template-columns:1.15fr 1fr;gap:14px}
+.homeCardHead{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:10px}.homeBoardCard small,.homeCtrlCard small{font-size:.64rem;font-weight:800;letter-spacing:.16em;color:var(--acc)}.homeBoardCard h3,.homeCtrlCard h3{font-size:1rem;letter-spacing:.1em;margin-top:2px}
+.homeOfflineLb{display:flex;flex-direction:column;gap:12px;padding:10px 0}.homeSelfSnap{display:flex;flex-wrap:wrap;gap:12px;padding:10px 12px;border-radius:10px;background:rgba(12,24,34,.75);border:1px solid var(--line);font-size:.78rem}
+.homeCtrlList{display:flex;flex-direction:column;gap:7px;margin:10px 0 14px}.homeCtrlList>div{display:flex;justify-content:space-between;align-items:baseline;gap:10px;padding-bottom:6px;border-bottom:1px solid rgba(110,155,185,.12);font-size:.78rem}.homeCtrlList b{color:#a8f7ef}.homeCtrlList span{color:var(--mute);text-align:right}
+.homeCtrlBtns{display:flex;gap:8px;flex-wrap:wrap}.homeCtrlBtns .btn{flex:1}
+.homeFooter{max-width:1100px;margin:12px auto 0;padding:18px 22px;border-top:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap}
+.homeFootLeft{display:flex;flex-direction:column;gap:3px;font-size:.78rem}.homeFootLeft b{letter-spacing:.16em}
+.homeFootLinks{display:flex;gap:10px;flex-wrap:wrap}.homeFootLinks button{background:none;border:0;color:var(--mute);font-size:.72rem;font-weight:700;letter-spacing:.1em;cursor:pointer;padding:4px 6px}.homeFootLinks button:hover{color:var(--acc)}
+
+@media (max-width:960px){.dashKpis{grid-template-columns:repeat(2,1fr)}.dashMain{grid-template-columns:1fr}.homeFeatureGrid{grid-template-columns:repeat(2,1fr)}.homeBiomeGrid{grid-template-columns:repeat(3,1fr)}.homeTwoCol{grid-template-columns:1fr}}
+@media (max-width:640px){.homeLinks{display:none}.homeKpiStrip{grid-template-columns:repeat(2,1fr)}.homeFeatureGrid,.homeBiomeGrid{grid-template-columns:1fr}.dashSectorPills{grid-template-columns:repeat(2,1fr)}}
+@media (max-height:520px) and (orientation:landscape){.minimap{width:104px;height:72px;top:calc(56px + var(--sa-t))}.hudTop .chip{padding:3px 10px}.dashShell{padding:6px 14px;gap:6px}.dashKpis{grid-template-columns:repeat(4,1fr);gap:6px}.dashKpi{padding:6px 9px}.dashMain{grid-template-columns:1fr 1.15fr;gap:10px}.dashNav{grid-template-columns:repeat(3,1fr)}}
