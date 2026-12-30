@@ -19,6 +19,8 @@ export type SimEvent =
   | { t: 'focus'; x: number; y: number; ms: number }
   | { t: 'banner'; text: string; sub?: string; ms: number; tone: Tone }
   | { t: 'nearmiss'; combo: number; points: number; label: string }
+  | { t: 'emp'; hits: number; stalkerHit: boolean }
+  | { t: 'overseer'; trigger: 'fake' | 'reverse' | 'panic' | 'camera' | 'stalker' | 'emp' | 'emp_stalker' | 'nearmiss' }
   | { t: 'died'; cause: string }
   | { t: 'won' }
   | { t: 'collect' }
@@ -33,6 +35,8 @@ export interface Input {
   interact: boolean;
   /** optional tactical dash trigger (Shift / K / touch DASH / gamepad RB) */
   dash?: boolean;
+  /** optional tactical EMP Pulse trigger (F / G / touch EMP / gamepad LB) */
+  emp?: boolean;
 }
 
 export interface SimOpts {
@@ -46,7 +50,7 @@ export interface SimOpts {
 export interface StalkerRT {
   x: number; y: number; yaw: number;
   state: 'patrol' | 'alert' | 'chase';
-  alertT: number; lostT: number; anim: number;
+  alertT: number; lostT: number; stunT: number; anim: number; stepDist: number;
   waypoints: { x: number; y: number }[];
   wpIdx: number;
   spawnX: number; spawnY: number;
@@ -56,7 +60,15 @@ export interface StalkerRT {
 export interface SecCamRT {
   x: number; y: number;
   baseYaw: number; yaw: number; phase: number;
-  alert: number; triggered: boolean;
+  alert: number; jamT: number; triggered: boolean;
+}
+
+export interface Afterimage {
+  x: number; y: number; z: number; face: number; anim: number; t: number; maxT: number;
+}
+
+export interface ShockRing {
+  x: number; y: number; z: number; maxR: number; col: string; t: number; dur: number;
 }
 
 export interface Cell {
@@ -83,8 +95,8 @@ export interface Particle {
   size: number;
 }
 
-interface LaserRT { def: Extract<TrapDef, { kind: 'laser' }>; ang: number }
-interface BladeRT { def: Extract<TrapDef, { kind: 'blade' }>; ang: number }
+interface LaserRT { def: Extract<TrapDef, { kind: 'laser' }>; ang: number; jamT: number }
+interface BladeRT { def: Extract<TrapDef, { kind: 'blade' }>; ang: number; jamT: number }
 interface PlateRT { def: Extract<TrapDef, { kind: 'plate' }>; state: 'idle' | 'armed' | 'drop' | 'done'; t: number; dropZ: number }
 export interface FakeRT { ch: 'F' | 'V' | 'X'; x: number; y: number; state: 0 | 1 | 2; t: number }
 interface Shard { x: number; y: number; got: boolean }
@@ -107,6 +119,7 @@ export interface Sim {
     react: 'none' | 'surprise' | 'fear'; reactT: number; airT: number;
     wallX: boolean; wallY: boolean;
     dashT: number; dashCd: number; dashX: number; dashY: number; dashesUsed: number;
+    empCd: number; empUsed: number; afterimageCd: number;
   };
   phase: Phase;
   phaseT: number;
@@ -139,6 +152,9 @@ export interface Sim {
   trailColor: string;
   trailColor2: string;
   particles: Particle[];
+  afterimages: Afterimage[];
+  rings: ShockRing[];
+  empWave: { active: boolean; x: number; y: number; z: number; t: number; dur: number; maxR: number };
   particleCap: number;
   shake: number;
   events: SimEvent[];
@@ -182,7 +198,7 @@ export function createSim(level: LevelDef, opts?: SimOpts): Sim {
   }
   const s: Sim = {
     level, w, h, cells, start, exits, shards, clues, panels,
-    player: { x: start.x, y: start.y, z: 0, vx: 0, vy: 0, vz: 0, grounded: true, coyote: 0, jumpBuf: 0, jumpHeld: false, face: 0, anim: 0, landT: 0, stepDist: 0, react: 'none', reactT: 0, airT: 0, wallX: false, wallY: false, dashT: 0, dashCd: 0, dashX: 1, dashY: 0, dashesUsed: 0 },
+    player: { x: start.x, y: start.y, z: 0, vx: 0, vy: 0, vz: 0, grounded: true, coyote: 0, jumpBuf: 0, jumpHeld: false, face: 0, anim: 0, landT: 0, stepDist: 0, react: 'none', reactT: 0, airT: 0, wallX: false, wallY: false, dashT: 0, dashCd: 0, dashX: 1, dashY: 0, dashesUsed: 0, empCd: 0, empUsed: 0, afterimageCd: 0 },
     phase: 'ready', phaseT: 0, clock: 0, trapTime: 0, time: 0, deaths: 0, lastCause: '', survivalBest: 0,
     lasers: [], blades: [], plates: [], fakes,
     stalker: null, cams: [],
@@ -194,12 +210,14 @@ export function createSim(level: LevelDef, opts?: SimOpts): Sim {
     speedScale: Math.max(0.7, Math.min(2.0, opts?.speedScale ?? 1)),
     trailColor: opts?.trailColor ?? '#9aa4b2',
     trailColor2: opts?.trailColor2 ?? '#6b7585',
-    particles: [], particleCap: 200, shake: 0, events: [],
+    particles: [], afterimages: [], rings: [],
+    empWave: { active: false, x: start.x, y: start.y, z: 0, t: 0, dur: 0.45, maxR: 5.5 },
+    particleCap: 240, shake: 0, events: [],
     clueText: null, prompt: null, alarm: false, moved: false,
   };
   for (const d of level.traps) {
-    if (d.kind === 'laser') s.lasers.push({ def: d, ang: d.phase });
-    else if (d.kind === 'blade') s.blades.push({ def: d, ang: d.phase ?? 0 });
+    if (d.kind === 'laser') s.lasers.push({ def: d, ang: d.phase, jamT: 0 });
+    else if (d.kind === 'blade') s.blades.push({ def: d, ang: d.phase ?? 0, jamT: 0 });
     else if (d.kind === 'plate') s.plates.push({ def: d, state: 'idle', t: 0, dropZ: 0 });
   }
   if (opts?.enableStalker) s.stalker = buildStalker(s);
@@ -242,7 +260,7 @@ function buildStalker(s: Sim): StalkerRT | null {
   }
   return {
     x: anchor.x, y: anchor.y, yaw: 0,
-    state: 'patrol', alertT: 0, lostT: 0, anim: 0,
+    state: 'patrol', alertT: 0, lostT: 0, stunT: 0, anim: 0, stepDist: 0,
     waypoints, wpIdx: 1 % waypoints.length,
     spawnX: anchor.x, spawnY: anchor.y,
     announced: false,
@@ -268,7 +286,7 @@ function buildSecCams(s: Sim): SecCamRT[] {
             y: y + 0.5 + dy * 0.48,
             baseYaw: ang, yaw: ang,
             phase: (x * 1.7 + y * 2.3) % (Math.PI * 2),
-            alert: 0, triggered: false,
+            alert: 0, jamT: 0, triggered: false,
           });
           break;
         }
@@ -280,27 +298,28 @@ function buildSecCams(s: Sim): SecCamRT[] {
 
 export function resetAttempt(s: Sim, first = false) {
   for (const row of s.cells) for (const c of row) { c.st = 'ok'; c.t = 0; c.closed = false; }
-  for (const l of s.lasers) l.ang = l.def.phase;
-  for (const b of s.blades) b.ang = b.def.phase ?? 0;
+  for (const l of s.lasers) { l.ang = l.def.phase; l.jamT = 0; }
+  for (const b of s.blades) { b.ang = b.def.phase ?? 0; b.jamT = 0; }
   for (const p of s.plates) { p.state = 'idle'; p.t = 0; p.dropZ = 0; }
   for (const f of s.fakes) { f.state = 0; f.t = 0; }
   for (const k of s.shards) k.got = false;
   if (s.stalker) {
     s.stalker.x = s.stalker.spawnX; s.stalker.y = s.stalker.spawnY;
-    s.stalker.state = 'patrol'; s.stalker.alertT = 0; s.stalker.lostT = 0; s.stalker.wpIdx = 1 % s.stalker.waypoints.length;
+    s.stalker.state = 'patrol'; s.stalker.alertT = 0; s.stalker.lostT = 0; s.stalker.stunT = 0; s.stalker.stepDist = 0; s.stalker.wpIdx = 1 % s.stalker.waypoints.length;
   }
-  for (const cm of s.cams) { cm.alert = 0; cm.triggered = false; }
+  for (const cm of s.cams) { cm.alert = 0; cm.jamT = 0; cm.triggered = false; }
   s.rev = { warn: 0, t: 0, inside: false, dur: 3 };
   s.panic = { active: false, t: 0, remaining: 0, waves: [], timedOut: false };
   s.exitLocked = !!s.level.locksExit;
   s.fakeWin = 0; s.tension = 0; s.tensionLevel = 0;
   s.combo = 0; s.comboT = 0; s.nearMissCd = 0; s.slowMo = 0;
   s.trapTime = 0; s.time = 0; s.alarm = false; s.moved = false;
-  s.particles.length = 0; s.shake = 0;
+  s.particles.length = 0; s.afterimages.length = 0; s.rings.length = 0;
+  s.empWave.active = false; s.shake = 0;
   const p = s.player;
   p.x = s.start.x; p.y = s.start.y; p.z = 0; p.vx = p.vy = p.vz = 0; p.grounded = true;
   p.coyote = 0; p.jumpBuf = 0; p.react = 'none'; p.reactT = 0; p.stepDist = 0; p.airT = 0; p.wallX = p.wallY = false;
-  p.dashT = 0; p.dashCd = 0;
+  p.dashT = 0; p.dashCd = 0; p.empCd = 0; p.afterimageCd = 0;
   s.phase = first ? 'ready' : 'respawning';
   s.phaseT = 0;
 }
@@ -389,6 +408,18 @@ export function step(s: Sim, inp: Input, rawDt: number) {
   if (dt <= 0) return;
   s.clock += dt;
   updateParticles(s, dt);
+  for (let i = s.afterimages.length - 1; i >= 0; i--) {
+    s.afterimages[i].t -= dt;
+    if (s.afterimages[i].t <= 0) s.afterimages.splice(i, 1);
+  }
+  for (let i = s.rings.length - 1; i >= 0; i--) {
+    s.rings[i].t += dt;
+    if (s.rings[i].t >= s.rings[i].dur) s.rings.splice(i, 1);
+  }
+  if (s.empWave.active) {
+    s.empWave.t += dt;
+    if (s.empWave.t >= s.empWave.dur) s.empWave.active = false;
+  }
   s.shake = Math.max(0, s.shake - dt * 2.5);
   const p = s.player;
   p.anim += dt;
@@ -409,11 +440,11 @@ export function step(s: Sim, inp: Input, rawDt: number) {
   if (s.phase === 'won') { s.phaseT += dt; return; }
 
   const moving = Math.abs(inp.mx) + Math.abs(inp.my) > 0.15;
-  if (s.phase === 'ready' && (moving || inp.jump || inp.dash)) s.phase = 'playing';
+  if (s.phase === 'ready' && (moving || inp.jump || inp.dash || inp.emp)) s.phase = 'playing';
   const active = s.phase === 'playing';
   if (active) {
     s.time += dt; s.trapTime += dt;
-    if (moving || inp.jump || inp.dash) s.moved = true;
+    if (moving || inp.jump || inp.dash || inp.emp) s.moved = true;
     if (s.nearMissCd > 0) s.nearMissCd = Math.max(0, s.nearMissCd - dt);
     if (s.comboT > 0) { s.comboT -= dt; if (s.comboT <= 0) { s.comboT = 0; s.combo = 0; } }
   }
@@ -440,9 +471,66 @@ function triggerNearMiss(s: Sim, label: string) {
   s.nearMissCd = 0.85;
   s.slowMo = 0.14;
   emit(s, { t: 'nearmiss', combo: s.combo, points: pts, label });
+  if (s.combo >= 2) emit(s, { t: 'overseer', trigger: 'nearmiss' });
   sfx(s, 'nearmiss', undefined, [12, 16, 22]);
   spawn(s, 10, s.player.x, s.player.y, s.player.z + 0.55, '#ffd84a', 2.8, 2.4, 2.8);
   spawn(s, 6, s.player.x, s.player.y, s.player.z + 0.55, '#4fe0d0', 2.4, 2.0, 2.5);
+}
+
+function triggerEmp(s: Sim) {
+  const p = s.player;
+  const maxR = 5.5;
+  p.empCd = 10.0;
+  p.empUsed++;
+  s.empWave = { active: true, x: p.x, y: p.y, z: p.z + 0.45, t: 0, dur: 0.45, maxR };
+  s.rings.push({ x: p.x, y: p.y, z: p.z + 0.05, maxR, col: '#47e8ff', t: 0, dur: 0.45 });
+  s.shake = Math.max(s.shake, 0.36);
+  sfx(s, 'emp', '[EMP pulse discharged]', [25, 20, 55]);
+  spawn(s, 22, p.x, p.y, p.z + 0.5, '#47e8ff', 4.6, 2.5, 3.0);
+  spawn(s, 10, p.x, p.y, p.z + 0.5, '#d2fbff', 3.4, 1.8, 2.4);
+
+  let hits = 0;
+  let stalkerHit = false;
+  if (s.stalker && dist(p.x, p.y, s.stalker.x, s.stalker.y) <= maxR + 0.8) {
+    s.stalker.stunT = 4.0;
+    s.stalker.state = 'patrol';
+    s.stalker.alertT = 0;
+    s.stalker.lostT = 0;
+    hits++;
+    stalkerHit = true;
+    sfx(s, 'stalker-stun', '[Stalker stunned by EMP]', [35, 25, 45]);
+    spawn(s, 18, s.stalker.x, s.stalker.y, 0.9, '#47e8ff', 3.2, 2.8, 3.0);
+  }
+  for (const cam of s.cams) {
+    if (dist(p.x, p.y, cam.x, cam.y) <= maxR + 0.8) {
+      cam.jamT = 6.0;
+      cam.alert = 0;
+      cam.triggered = false;
+      hits++;
+      spawn(s, 10, cam.x, cam.y, 1.4, '#47e8ff', 2.2, 1.4, 2.4);
+    }
+  }
+  for (const l of s.lasers) {
+    if (dist(p.x, p.y, l.def.x, l.def.y) <= maxR + l.def.span * 0.5) {
+      l.jamT = 2.4;
+      hits++;
+    }
+  }
+  for (const b of s.blades) {
+    if (dist(p.x, p.y, b.def.x, b.def.y) <= maxR + b.def.len) {
+      b.jamT = 2.4;
+      hits++;
+      spawn(s, 8, b.def.x, b.def.y, 0.5, '#47e8ff', 2.0, 1.5, 2.4);
+    }
+  }
+  if (hits > 0) {
+    const pts = stalkerHit ? 200 : 120;
+    s.comboScore += pts;
+    s.slowMo = Math.max(s.slowMo, 0.10);
+    emit(s, { t: 'nearmiss', combo: Math.max(1, s.combo), points: pts, label: stalkerHit ? 'STALKER EMP STUN' : 'GRID DISRUPTED' });
+  }
+  emit(s, { t: 'emp', hits, stalkerHit });
+  emit(s, { t: 'overseer', trigger: stalkerHit ? 'emp_stalker' : 'emp' });
 }
 
 function hasLOS(s: Sim, ax: number, ay: number, bx: number, by: number): boolean {
@@ -459,21 +547,26 @@ function hasLOS(s: Sim, ax: number, ay: number, bx: number, by: number): boolean
 function movePlayer(s: Sim, inp: Input, dt: number) {
   const p = s.player;
   if (p.dashCd > 0) p.dashCd = Math.max(0, p.dashCd - dt);
+  if (p.empCd > 0) p.empCd = Math.max(0, p.empCd - dt);
+  if (inp.emp && p.empCd <= 0 && s.fakeWin <= 0 && s.phase === 'playing') {
+    triggerEmp(s);
+  }
   let mx = inp.mx, my = inp.my;
   if (s.fakeWin > 0) { mx = 0; my = 0; }
   if (s.rev.t > 0) { mx = -mx; my = -my; }
   const mag = Math.hypot(mx, my);
   if (mag > 1) { mx /= mag; my /= mag; }
 
-  // Tactical Dash trigger (explosive 0.17s speed burst + trail burst!)
+  // Tactical Dash trigger (explosive 0.17s speed burst + 3D hologram echoes + shockwave ring!)
   if (inp.dash && p.dashCd <= 0 && p.dashT <= 0 && s.fakeWin <= 0 && s.phase === 'playing') {
     const dx = mag > 0.1 ? mx / mag : Math.cos(p.face);
     const dy = mag > 0.1 ? my / mag : Math.sin(p.face);
     p.dashX = dx; p.dashY = dy;
-    p.dashT = 0.17; p.dashCd = 1.25; p.dashesUsed++;
+    p.dashT = 0.17; p.dashCd = 1.25; p.dashesUsed++; p.afterimageCd = 0;
     p.vx = dx * RUN * 2.35; p.vy = dy * RUN * 2.35;
     p.face = Math.atan2(dy, dx);
     sfx(s, 'dash', undefined, 14);
+    s.rings.push({ x: p.x, y: p.y, z: p.z + 0.04, maxR: 1.05, col: s.trailColor !== '#9aa4b2' ? s.trailColor : '#4fe0d0', t: 0, dur: 0.28 });
     spawn(s, 10, p.x, p.y, p.z + 0.35, s.trailColor, 2.4, 1.4, 2.8);
     spawn(s, 6, p.x, p.y, p.z + 0.25, s.trailColor2, 1.8, 1.0, 2.4);
   }
@@ -481,6 +574,11 @@ function movePlayer(s: Sim, inp: Input, dt: number) {
     p.dashT = Math.max(0, p.dashT - dt);
     p.vx = p.dashX * RUN * 2.35;
     p.vy = p.dashY * RUN * 2.35;
+    p.afterimageCd -= dt;
+    if (p.afterimageCd <= 0 && s.afterimages.length < 6) {
+      p.afterimageCd = 0.042;
+      s.afterimages.push({ x: p.x, y: p.y, z: p.z, face: p.face, anim: p.anim, t: 0.28, maxT: 0.28 });
+    }
     if (Math.random() < 0.7) spawn(s, 1, p.x, p.y, p.z + 0.3, s.trailColor, 0.7, 0.5, 2.5);
   } else {
     const accel = p.grounded ? 40 : 22;
@@ -520,14 +618,14 @@ function movePlayer(s: Sim, inp: Input, dt: number) {
   const sp = Math.hypot(p.vx, p.vy);
   if (sp > 0.3) p.face = Math.atan2(p.vy, p.vx);
 
-  // jump (edge triggered + buffered + coyote)
+  // jump (edge triggered + generous 140ms jump buffer + 130ms coyote time)
   const jumpEdge = inp.jump && !p.jumpHeld;
   p.jumpHeld = inp.jump;
-  if (jumpEdge) p.jumpBuf = 0.12; else p.jumpBuf = Math.max(0, p.jumpBuf - dt);
-  p.coyote = p.grounded ? 0.1 : Math.max(0, p.coyote - dt);
+  if (jumpEdge) p.jumpBuf = 0.14; else p.jumpBuf = Math.max(0, p.jumpBuf - dt);
+  p.coyote = p.grounded ? 0.13 : Math.max(0, p.coyote - dt);
   if (p.jumpBuf > 0 && (p.grounded || p.coyote > 0) && s.fakeWin <= 0) {
     p.vz = JUMP_V; p.grounded = false; p.coyote = 0; p.jumpBuf = 0;
-    sfx(s, 'jump'); spawn(s, 3, p.x, p.y, p.z, '#aab', 1, 0.5, 2);
+    sfx(s, 'jump'); spawn(s, 4, p.x, p.y, p.z, '#aab', 1.2, 0.6, 2);
   }
   if (!inp.jump && p.vz > 3.2) p.vz = 3.2; // variable jump height
 
@@ -536,9 +634,10 @@ function movePlayer(s: Sim, inp: Input, dt: number) {
   p.z += p.vz * dt;
   const sup = supportTop(s, p.x, p.y, zPrev + STEP);
   if (p.vz <= 0 && sup > -Infinity && p.z <= sup) {
-    if (!p.grounded && p.vz < -6) {
+    if (!p.grounded && p.vz < -5.8) {
       sfx(s, 'land', undefined, 8);
-      spawn(s, 6, p.x, p.y, sup, '#9aa4b2', 1.5, 0.8, 2);
+      spawn(s, 7, p.x, p.y, sup, '#9aa4b2', 1.6, 0.85, 2);
+      s.rings.push({ x: p.x, y: p.y, z: sup + 0.03, maxR: 0.78, col: '#b8c4d4', t: 0, dur: 0.24 });
       p.landT = 0.18;
     }
     p.z = sup; p.vz = 0; p.grounded = true; p.airT = 0;
@@ -596,6 +695,10 @@ function updateTraps(s: Sim, dt: number) {
   const pSpd = Math.hypot(p.vx, p.vy);
 
   for (const l of s.lasers) {
+    if (l.jamT > 0) {
+      l.jamT = Math.max(0, l.jamT - dt);
+      continue;
+    }
     l.ang += dt * l.def.speed * boost;
     const live = !l.def.dormant || s.panic.active;
     if (!live) continue;
@@ -610,6 +713,11 @@ function updateTraps(s: Sim, dt: number) {
     }
   }
   for (const b of s.blades) {
+    if (b.jamT > 0) {
+      b.jamT = Math.max(0, b.jamT - dt);
+      if (Math.random() < 0.25) spawn(s, 1, b.def.x, b.def.y, 0.55, '#47e8ff', 1.5, 1.2, 2.0);
+      continue;
+    }
     b.ang += dt * b.def.speed * s.speedScale;
     const dx = Math.cos(b.ang) * b.def.len, dy = Math.sin(b.ang) * b.def.len;
     const dSeg = segDist(p.x, p.y, b.def.x - dx, b.def.y - dy, b.def.x + dx, b.def.y + dy);
@@ -662,6 +770,7 @@ function updateTraps(s: Sim, dt: number) {
       s.rev.t = s.rev.dur || 3;
       banner(s, 'CONTROLS FLIPPED', 'prank', (s.rev.t * 1000) | 0, 'They restore on their own.');
       sfx(s, 'prank', '[controls reversed]', [30, 30, 30]);
+      emit(s, { t: 'overseer', trigger: 'reverse' });
     }
   }
   if (s.rev.t > 0) { s.rev.t -= dt; if (s.rev.t <= 0) sfx(s, 'restore', '[controls restored]'); }
@@ -680,6 +789,7 @@ function updateTraps(s: Sim, dt: number) {
         f.state = 2; f.t = 0;
         banner(s, 'THAT WAS NEVER AN EXIT', 'prank', 2400, 'Nothing is what it seems.');
         sfx(s, 'prank', '[the door slides away]', [30, 60, 30]);
+        emit(s, { t: 'overseer', trigger: 'fake' });
         p.react = 'surprise'; p.reactT = 1.4; s.tension = Math.max(s.tension, 2.5);
         spawn(s, 16, f.x, f.y, 0.8, '#ffb347', 3, 2, 3);
       }
@@ -687,6 +797,7 @@ function updateTraps(s: Sim, dt: number) {
         f.state = 2; f.t = 0;
         banner(s, 'JUST KIDDING', 'prank', 2400, 'The real exit hums. Listen for it.');
         sfx(s, 'buzz', '[wrong buzzer]', 40);
+        emit(s, { t: 'overseer', trigger: 'fake' });
         s.tension = Math.max(s.tension, 2.5);
       }
       if (f.ch === 'X' && f.t >= 1.0) {
@@ -730,6 +841,12 @@ function updateStalkerAndCams(s: Sim, dt: number) {
 
   // Sweeping security cameras
   for (const cam of s.cams) {
+    if (cam.jamT > 0) {
+      cam.jamT = Math.max(0, cam.jamT - dt);
+      cam.alert = 0;
+      if (Math.random() < 0.16) spawn(s, 1, cam.x, cam.y, 1.45, '#47e8ff', 1.2, 0.9, 1.8);
+      continue;
+    }
     cam.yaw = cam.baseYaw + Math.sin(s.clock * 1.05 * s.speedScale + cam.phase) * 0.65;
     const d = dist(p.x, p.y, cam.x, cam.y);
     const toP = Math.atan2(p.y - cam.y, p.x - cam.x);
@@ -740,9 +857,10 @@ function updateStalkerAndCams(s: Sim, dt: number) {
       if (cam.alert >= 1 && !cam.triggered) {
         cam.triggered = true;
         sfx(s, 'cam-alert', '[security camera tripped]', [25, 25, 45]);
-        banner(s, 'CAMERA ALARM', 'warn', 1600, 'Break line of sight!');
+        banner(s, 'CAMERA ALARM', 'warn', 1600, 'Break line of sight or pop EMP (F)!');
+        emit(s, { t: 'overseer', trigger: 'camera' });
         s.tension = Math.max(s.tension, 3.0);
-        if (s.stalker && s.stalker.state === 'patrol') {
+        if (s.stalker && s.stalker.state === 'patrol' && s.stalker.stunT <= 0) {
           s.stalker.state = 'alert'; s.stalker.alertT = 0.5;
         }
       }
@@ -757,19 +875,26 @@ function updateStalkerAndCams(s: Sim, dt: number) {
   const st = s.stalker;
   if (!st || s.phase !== 'playing') return;
   st.anim += dt;
+  if (st.stunT > 0) {
+    st.stunT = Math.max(0, st.stunT - dt);
+    if (Math.random() < 0.32) spawn(s, 1, st.x, st.y, 0.75 + Math.random() * 0.5, '#47e8ff', 1.8, 1.4, 2.2);
+    return;
+  }
   const dP = dist(p.x, p.y, st.x, st.y);
   const toP = Math.atan2(p.y - st.y, p.x - st.x);
   const angDiff = Math.abs(((toP - st.yaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI);
   const los = dP < 7.5 && hasLOS(s, st.x, st.y, p.x, p.y);
   const spotted = los && ((dP < 5.6 && angDiff < 0.56) || (dP < 3.6 && (pSpd > 3.2 || p.dashT > 0)));
+  const prevSx = st.x, prevSy = st.y;
 
   if (st.state === 'patrol') {
     if (spotted) {
       st.state = 'alert'; st.alertT = 0.62; st.lostT = 0;
       sfx(s, 'stalker-alert', '[something saw you]', [40, 25, 65]);
+      emit(s, { t: 'overseer', trigger: 'stalker' });
       if (!st.announced) {
         st.announced = true;
-        banner(s, 'THE STALKER SPOTTED YOU', 'panic', 2000, 'Break line of sight or Dash away!');
+        banner(s, 'THE STALKER SPOTTED YOU', 'panic', 2000, 'Dash away or stun with EMP (F)!');
       }
       s.tension = Math.max(s.tension, 3.2);
       p.react = 'fear'; p.reactT = 1.2;
@@ -808,6 +933,16 @@ function updateStalkerAndCams(s: Sim, dt: number) {
     }
   }
 
+  // Heavy metallic footsteps when the Stalker moves close by
+  const stMoved = Math.hypot(st.x - prevSx, st.y - prevSy);
+  if (stMoved > 0.001 && dP < 9.5) {
+    st.stepDist += stMoved;
+    if (st.stepDist > 1.35) {
+      st.stepDist = 0;
+      sfx(s, 'stalker-step');
+    }
+  }
+
   // Catch check & adrenaline near-miss when juking right past the Stalker!
   if (dP < 0.56 && p.z < 1.0) {
     die(s, 'Caught by the Stalker.');
@@ -823,8 +958,9 @@ function updateInteractions(s: Sim, inp: Input, _dt: number) {
   // collectibles
   for (const k of s.shards) {
     if (!k.got && dist(p.x, p.y, k.x, k.y) < 0.55 && p.z < 1.4) {
-      k.got = true; emit(s, { t: 'collect' }); sfx(s, 'collect', undefined, 10);
-      spawn(s, 10, k.x, k.y, 0.6, '#ffe066', 2, 3, 3);
+      k.got = true; p.empCd = 0; emit(s, { t: 'collect' }); sfx(s, 'collect', undefined, 10);
+      s.rings.push({ x: k.x, y: k.y, z: 0.1, maxR: 1.4, col: '#ffe066', t: 0, dur: 0.35 });
+      spawn(s, 14, k.x, k.y, 0.6, '#ffe066', 2.4, 3.2, 3);
     }
   }
   // clue signs
@@ -870,6 +1006,7 @@ function startPanic(s: Sim) {
   banner(s, 'LOCKDOWN INITIATED', 'panic', 2600, pd.objective);
   sfx(s, 'alarm', '[ALARM]', [80, 40, 80, 40, 120]);
   emit(s, { t: 'panic' });
+  emit(s, { t: 'overseer', trigger: 'panic' });
   s.shake = 0.4;
   s.player.react = 'fear'; s.player.reactT = 2.0;
 }

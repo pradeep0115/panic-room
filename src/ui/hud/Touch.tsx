@@ -76,6 +76,7 @@ export function TouchControls({
   s,
   canInteract,
   dashReady = true,
+  empReady = true,
   canRecenter,
   onRecenter,
   onToggleMap,
@@ -83,12 +84,13 @@ export function TouchControls({
   s: Settings;
   canInteract: boolean;
   dashReady?: boolean;
+  empReady?: boolean;
   canRecenter?: boolean;
   onRecenter?: () => void;
   onToggleMap?: () => void;
 }) {
   const joy = Math.round(142 * s.btnSize);
-  const b = Math.round(70 * s.btnSize);
+  const b = Math.round(68 * s.btnSize);
   const mini = Math.round(48 * s.btnSize);
   return (
     <div className={`touch ${s.layout === 'left' ? 'flip' : ''}`}>
@@ -99,6 +101,7 @@ export function TouchControls({
       </div>
       <div className="actions">
         {canInteract ? <Hold label="USE" className="use" size={b} onDown={() => input.queueInteract()} /> : null}
+        <Hold label="EMP" aria="EMP Pulse" className={`emp ${empReady ? '' : 'cd'}`} size={Math.round(b * 0.92)} onDown={() => input.queueEmp()} />
         <Hold label="DASH" className={`dash ${dashReady ? '' : 'cd'}`} size={b} onDown={() => input.queueDash()} />
         <Hold label="JUMP" className="jump" size={Math.round(b * 1.18)} onDown={() => { input.touchJump = true; input.queueJump(); }} onUp={() => { input.touchJump = false; }} />
       </div>

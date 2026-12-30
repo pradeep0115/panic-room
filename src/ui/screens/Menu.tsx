@@ -4,10 +4,12 @@ import { dailyChallengeFor } from '../../game/modes/modes';
 import { isUnlocked, isWorldUnlocked, rankInfo, rankPoints, totalCleared } from '../../systems/rankings/rankings';
 import { useSave } from '../../systems/save/save';
 import { SKINS } from '../../systems/achievements/achievements';
-import { SHOP_SKINS } from '../../systems/shop/shop';
+import { SHOP_SKINS, getBeam } from '../../systems/shop/shop';
 import { claimMission, missionsForDate, todayKey } from '../../systems/missions/missions';
 import { audio } from '../../game/audio/audio';
+import { webglSupported } from '../../game/render/gl/renderer3d';
 import { Btn, Runner, Screen, Stars, TokenBar, fmtTime } from '../components/ui';
+import { MenuScene3D } from '../components/MenuScene3D';
 import { AVATARS } from './Boot';
 
 /** Animated atmospheric backdrop: HiDPI volumetric corridor, wet floor reflections, flickering emergency beacon and drifting dust motes. */
@@ -178,9 +180,17 @@ export function Menu({ nav, play, playDaily, playEndless }: { nav: (s: string) =
   const mProg = save.missions.date === today ? save.missions.progress : {};
   const mClaim = save.missions.date === today ? save.missions.claimed : {};
 
+  const beamCol = getBeam(save.beam).rgb;
+  const has3d = webglSupported();
+
   return (
     <div className="menu">
-      <Backdrop reduced={save.settings.reducedFlash} />
+      {has3d ? (
+        <MenuScene3D skin={{ body: skin.body, accent: skin.accent }} sex={save.settings.avatar} beamCol={beamCol} reduced={save.settings.reducedFlash} />
+      ) : (
+        <Backdrop reduced={save.settings.reducedFlash} />
+      )}
+      <div className="menuScrim" aria-hidden="true" />
       <div className="menuGrid">
         <section className="hero">
           <h1 className="logo small"><span>PANIC</span><span>ROOM</span></h1>

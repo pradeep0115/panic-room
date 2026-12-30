@@ -88,6 +88,7 @@ void main(){
     float seam=smoothstep(0.0,0.026,edge);
     float bev=smoothstep(0.026,0.068,edge);
     float n1=fbm(vPos.xz*2.2);
+    float macro=fbm(vPos.xz*0.42+vec2(2.7,5.3));
     float n2=vn(vPos.xz*24.0);
     float wet=smoothstep(0.56,0.84,fbm(vPos.xz*0.65+vec2(4.2,9.1)));
     // Crisp tile edge bevel + subtle fine concrete grit (matching sampling frequency!)
@@ -97,11 +98,11 @@ void main(){
     )*(1.0-bev)*0.18;
     vec2 micro=vec2(vn(vPos.xz*24.0+vec2(0.12,0.0))-n2, vn(vPos.xz*24.0+vec2(0.0,0.12))-n2)*0.075;
     N=normalize(N+vec3(bevelSlope.x+micro.x, 0.0, bevelSlope.y+micro.y));
-    col*=(0.86+0.26*n1)*(0.95+0.09*n2)*(0.52+0.48*seam);
-    col=mix(col, col*0.80, wet*0.32);
-    rough=mix(0.48-0.14*n1, 0.16, wet);
-    metal=0.06+wet*0.14;
-    ao=0.62+0.38*seam;
+    col*=(0.80+0.26*n1)*(0.88+0.24*macro)*(0.95+0.09*n2)*(0.52+0.48*seam);
+    col=mix(col, col*0.78, wet*0.36);
+    rough=mix(0.46-0.14*n1, 0.14, wet);
+    metal=0.07+wet*0.18;
+    ao=0.60+0.40*seam;
   } else if (matId==2){ // Architectural paneled concrete/steel bulkhead walls + rivets
     float u=abs(N.x)>0.5 ? vPos.z : vPos.x;
     float v=vPos.y;
@@ -114,10 +115,12 @@ void main(){
     vec2 ruv=fract(vec2(u*2.0, v*2.24))-0.5;
     float rivet=smoothstep(0.075,0.03,length(ruv-vec2(0.36,0.34)))+smoothstep(0.075,0.03,length(ruv-vec2(-0.36,0.34)));
     float streak=fbm(vec2(u*5.5, v*0.7));
-    float baseGrime=smoothstep(0.55,0.0,v);
-    col*=(0.76+0.42*n1)*(0.94+0.10*n2)*(0.74+0.26*hSeam)*(0.82+0.18*vSeam);
+    float baseGrime=smoothstep(0.62,0.0,v);
+    float ceilAo=smoothstep(1.38,1.82,v);
+    col*=(0.74+0.44*n1)*(0.94+0.10*n2)*(0.74+0.26*hSeam)*(0.82+0.18*vSeam);
     col=mix(col, col*vec3(1.08,0.78,0.62), 0.30*smoothstep(0.52,0.88,streak)*(1.0-clamp(v/1.8,0.0,1.0)));
-    col=mix(col, col*0.58, baseGrime*0.42);
+    col=mix(col, col*0.48, baseGrime*0.52);
+    col=mix(col, col*0.64, ceilAo*0.38);
     col=mix(col, col*1.32, clamp(rivet,0.0,1.0)*0.4);
     float bdx=vn(uv*16.0+vec2(0.08,0.0))-n2;
     float bdy=vn(uv*16.0+vec2(0.0,0.08))-n2;
@@ -125,7 +128,7 @@ void main(){
     N=normalize(N + T*bdx*0.22 + vec3(0.0,1.0,0.0)*bdy*0.22);
     rough=mix(0.62-0.16*n1, 0.28, clamp(rivet,0.0,1.0));
     metal=0.14+clamp(rivet,0.0,1.0)*0.45;
-    ao=(0.74+0.26*hSeam)*(1.0-baseGrime*0.2);
+    ao=(0.74+0.26*hSeam)*(1.0-baseGrime*0.28)*(1.0-ceilAo*0.22);
   } else if (matId==3){ // Machined brushed gunmetal / anodized steel
     float u=abs(N.x)>0.5 ? vPos.z : vPos.x;
     float v=vPos.y;
@@ -155,19 +158,18 @@ void main(){
     rough=0.68-0.12*grain;
     metal=0.02;
     ao=0.68+0.32*plank;
-  } else if (matId==10){ // Glistening wet water puddle with animated ripples & overhead strip reflection
-    vec2 rp=fract(vPos.xz*0.75)-0.5;
+  } else if (matId==10){ // Subtle dark glossy wet water/oil puddle with micro-ripples (grounded, never flat cyan sticker!)
+    vec2 rp=fract(vPos.xz*0.85)-0.5;
     float distR=length(rp);
-    float wave=sin(distR*34.0 - uTime*4.6)*exp(-distR*3.8);
-    float wA=vn(vPos.xz*7.5 + vec2(uTime*0.35, -uTime*0.25));
-    float wB=vn(vPos.xz*7.5 + vec2(0.12+uTime*0.35, -uTime*0.25));
-    float wC=vn(vPos.xz*7.5 + vec2(uTime*0.35, 0.12-uTime*0.25));
-    N=normalize(vec3(rp.x*wave*0.28 + (wB-wA)*0.32, 1.0, rp.y*wave*0.28 + (wC-wA)*0.32));
-    rough=0.11;
-    metal=0.22;
-    // Deep translucent dark water base with ripple caustic glint
-    float glint=smoothstep(0.55, 0.92, 0.5+0.5*wave);
-    col=col*(0.45+0.35*wA) + vec3(0.05,0.12,0.16)*glint;
+    float wave=sin(distR*28.0 - uTime*3.8)*exp(-distR*4.2);
+    float wA=vn(vPos.xz*8.5 + vec2(uTime*0.28, -uTime*0.20));
+    float wB=vn(vPos.xz*8.5 + vec2(0.10+uTime*0.28, -uTime*0.20));
+    float wC=vn(vPos.xz*8.5 + vec2(uTime*0.28, 0.10-uTime*0.20));
+    N=normalize(vec3(rp.x*wave*0.18 + (wB-wA)*0.22, 1.0, rp.y*wave*0.18 + (wC-wA)*0.22));
+    rough=0.09;
+    metal=0.18;
+    float glint=smoothstep(0.62, 0.96, 0.5+0.5*wave);
+    col=col*(0.32+0.24*wA) + vec3(0.015,0.025,0.032)*glint;
   } else if (matId==12){ // Razor-sharp diagonal industrial hazard stripes
     float u=abs(N.y)>0.5 ? (vPos.x+vPos.z) : (vPos.x+vPos.z+vPos.y);
     float stripe=step(0.5, fract(u*3.2));
@@ -221,11 +223,11 @@ void main(){
     vec3 R=reflect(-V, N);
     vec3 envRefl=mix(uAmbDn, uAmbUp*1.5, clamp(R.y*0.5+0.5, 0.0, 1.0));
     if (matId==10){
-      vec2 ceilHit=vPos.xz + R.xz*(2.4/max(R.y, 0.15));
-      float strip=smoothstep(0.76, 0.96, abs(sin(ceilHit.x*1.1))*abs(cos(ceilHit.y*0.9)));
-      float rib=smoothstep(0.0, 0.18, abs(fract(ceilHit.x/3.0)-0.5));
-      envRefl = mix(uAmbDn*0.35, uAmbUp*2.2 + vec3(0.45,0.75,0.95)*strip*2.4, 0.45 + 0.55*rib);
-      Lsum += envRefl*(0.28 + 0.72*fres);
+      // Grounded wet-floor specular bounce (attenuated by ambient light so dark rooms stay dark & moody!)
+      vec2 ceilHit=vPos.xz + R.xz*(2.4/max(R.y, 0.18));
+      float strip=smoothstep(0.84, 0.98, abs(sin(ceilHit.x*1.1))*abs(cos(ceilHit.y*0.9)));
+      vec3 dampRefl = uAmbDn*0.28 + uAmbUp*(0.48 + 0.55*strip);
+      Lsum += dampRefl*(0.14 + 0.42*fres);
     } else {
       Lsum+=envRefl*fres*mix(0.05, 0.65, (1.0-rough)*0.7+metal*0.3)*ao;
     }

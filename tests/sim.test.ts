@@ -324,13 +324,50 @@ console.log('Play Store readiness & daily bonus');
 import { dailyChallengeFor, nextEndlessLevel } from '../src/game/modes/modes';
 import { missionsForDate } from '../src/systems/missions/missions';
 import { runCoins, TRAILS, BEAMS, SHOP_SKINS } from '../src/systems/shop/shop';
-console.log('Action mechanics, Stalker AI, Modes & Armory');
+import { pickOverseerLine, resetOverseerCooldowns } from '../src/systems/overseer/overseer';
+console.log('Action mechanics, Stalker AI, EMP Pulse, Overseer AI, Modes & Armory');
 {
-  // Tactical Dash burst + cooldown
+  // Tactical Dash burst + cooldown + 3D afterimages & shockwave ring
   const sd = createSim(L('w1-l1'));
   step(sd, { mx: 1, my: 0, jump: false, interact: false, dash: true }, 1 / 60);
   ok(sd.player.dashT > 0 && sd.player.dashCd > 1.0 && sd.player.dashesUsed === 1, 'tactical dash triggers speed burst and cooldown', `dashT=${sd.player.dashT} cd=${sd.player.dashCd}`);
   ok(Math.hypot(sd.player.vx, sd.player.vy) > 8.8, 'dash speed exceeds 2x run speed');
+  for (let i = 0; i < 6; i++) step(sd, { mx: 1, my: 0, jump: false, interact: false }, 1 / 60);
+  ok(sd.afterimages.length >= 1 && sd.rings.length >= 1, 'dash leaves 3D hologram afterimages and shockwave ring');
+
+  // EMP Pulse stuns Cyber-Stalker, jams Cameras & disrupts Lasers cleanly!
+  const se = createSim(ALL_LEVELS.find((l) => l.id === 'w2-l2')!, { enableStalker: true, enableCams: true });
+  se.phase = 'playing';
+  se.player.x = se.stalker!.x + 1.2;
+  se.player.y = se.stalker!.y;
+  step(se, { mx: 0, my: 0, jump: false, interact: false, emp: true }, 1 / 60);
+  ok(se.empWave.active && se.player.empCd > 9 && se.player.empUsed === 1, 'EMP Pulse fires expanding wave and enters cooldown');
+  ok(se.stalker!.stunT > 3.5, 'EMP Pulse stuns nearby Cyber-Stalker for 4s', `stunT=${se.stalker!.stunT}`);
+  // Walk right next to stunned Stalker — must NOT kill player while stunned!
+  se.player.x = se.stalker!.x + 0.25;
+  se.player.y = se.stalker!.y;
+  step(se, IDLE, 1 / 60);
+  ok(se.phase === 'playing', 'EMP-stunned Stalker cannot catch player');
+
+  // EMP Pulse jams lasers so player can safely walk through them + Shard pickup recharges EMP!
+  const slEmp = createSim(L('w1-l2'));
+  slEmp.phase = 'playing';
+  const lz0 = slEmp.lasers[0];
+  slEmp.player.x = lz0.def.x; slEmp.player.y = lz0.def.y;
+  step(slEmp, { mx: 0, my: 0, jump: false, interact: false, emp: true }, 1 / 60);
+  ok(lz0.jamT > 2.0 && slEmp.phase === 'playing', 'EMP Pulse disrupts active lasers and prevents laser death');
+  if (slEmp.shards.length > 0) {
+    slEmp.player.x = slEmp.shards[0].x; slEmp.player.y = slEmp.shards[0].y;
+    step(slEmp, IDLE, 1 / 60);
+    ok(slEmp.player.empCd === 0, 'collecting a Shard instantly recharges EMP Pulse');
+  }
+
+  // Overseer Facility AI reactive transmissions & cooldowns
+  resetOverseerCooldowns();
+  const ov1 = pickOverseerLine('emp_stalker', 10_000);
+  const ovSpam = pickOverseerLine('emp_stalker', 10_500);
+  const ov2 = pickOverseerLine('fake', 10_500);
+  ok(ov1 !== null && ov1.line.length > 10 && ovSpam === null && ov2 !== null && ov2.mood === 'mock', 'Overseer AI generates contextual lines and respects anti-spam cooldowns');
 
   // Near-Miss Adrenaline Combo + Slow-Mo hit-stop
   const sl = createSim(L('w1-l2'));

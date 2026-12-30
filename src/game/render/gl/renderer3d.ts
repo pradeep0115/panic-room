@@ -9,7 +9,7 @@ import { Batch, FLOATS, MAT, rgb, mulc } from './batch';
 import { ortho, perspective, lookAt, mul, Stack } from './mat';
 import { MAIN_VS, MAIN_FS, DEPTH_VS, DEPTH_FS, FX_FS, POST_VS, BLOOM_PRE_FS, BLUR_FS, POST_FS, NPL } from './shaders';
 import { buildStatic, emitCell, CEIL_H, type LightDef, type WorldMesh } from './world3d';
-import { drawHuman, type Sex } from './character';
+import { drawHuman, drawStalker, type Sex } from './character';
 import { newCam, updateCamera, type CamMode, type CamState } from './camera';
 
 export interface Focus { x: number; y: number; until: number }
@@ -21,8 +21,18 @@ export interface DrawArgs {
 const noise = (n: number) => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
 const TCOL = ['#4fe0d0', '#ffe066', '#ffa133', '#ff4455', '#ff2a66'];
 
+let _glCached: boolean | null = null;
 export function webglSupported(): boolean {
-  try { const c = document.createElement('canvas'); return !!c.getContext('webgl2'); } catch { return false; }
+  if (_glCached !== null) return _glCached;
+  try {
+    const c = document.createElement('canvas');
+    const g = c.getContext('webgl2');
+    _glCached = !!g;
+    g?.getExtension('WEBGL_lose_context')?.loseContext();
+  } catch {
+    _glCached = false;
+  }
+  return _glCached;
 }
 
 export class Renderer3D {
@@ -406,15 +416,16 @@ export class Renderer3D {
       if (pl.state !== 'idle') dyn.box(pl.def.x + 0.2, c0(pl.def.x, pl.def.y) - 0.01, pl.def.y + 0.2, 0.6, 0.03, 0.6, rgb('#7a6414'), MAT.metal);
     }
 
-    // ---- lasers (round armored emitter pylons + HDR plasma beam + volumetric curtain!)
+    // ---- lasers (round armored emitter pylons + HDR plasma beam + EMP jammed flicker!)
     for (const l of sim.lasers) {
-      const live = !l.def.dormant || sim.panic.active;
+      const jammed = l.jamT > 0;
+      const live = (!l.def.dormant || sim.panic.active) && !jammed;
       const off = Math.sin(l.ang) * l.def.range, ax = l.def.axis, half = l.def.span / 2;
       const bx = ax === 'x' ? l.def.x + off : l.def.x, by = ax === 'y' ? l.def.y + off : l.def.y;
       const x0 = ax === 'x' ? bx : l.def.x - half, z0 = ax === 'x' ? l.def.y - half : by;
       const x1 = ax === 'x' ? bx : l.def.x + half, z1 = ax === 'x' ? l.def.y + half : by;
       const flick = live ? (dark ? 1 : 0.88 + 0.12 * Math.sin(now * 42)) : 0;
-      const rc: [number, number, number] = live ? [0.7, 0.12, 0.15] : [0.18, 0.2, 0.24];
+      const rc: [number, number, number] = jammed ? [0.18, 0.72, 0.92] : live ? [0.7, 0.12, 0.15] : [0.18, 0.2, 0.24];
       if (ax === 'x') {
         fxb.box(l.def.x - l.def.range, 0.012, l.def.y - half - 0.025, l.def.range * 2, 0.005, 0.05, rc, MAT.glow, 0.8);
         fxb.box(l.def.x - l.def.range, 0.012, l.def.y + half - 0.025, l.def.range * 2, 0.005, 0.05, rc, MAT.glow, 0.8);
@@ -425,7 +436,7 @@ export class Renderer3D {
       for (const [px, pz] of [[x0, z0], [x1, z1]]) {
         dyn.cyl(px, 0, pz, 0.085, 0.065, 0.12, 8, rgb('#181f28'), MAT.metal);
         dyn.cyl(px, 0.1, pz, 0.055, 0.048, 0.88, 8, rgb('#2e3744'), MAT.metal);
-        dyn.cyl(px, 0.96, pz, 0.065, 0.055, 0.1, 8, live ? rgb('#ff3b4a') : rgb('#555e6b'), MAT.glow, live ? 1.8 : 0.1);
+        dyn.cyl(px, 0.96, pz, 0.065, 0.055, 0.1, 8, jammed ? rgb('#47e8ff') : live ? rgb('#ff3b4a') : rgb('#555e6b'), MAT.glow, jammed ? 1.5 : live ? 1.8 : 0.1);
       }
       if (live) {
         const w = 0.042;
@@ -439,20 +450,22 @@ export class Renderer3D {
       }
     }
 
-    // ---- spinning blades (cylindrical rotor hub + glowing perimeter danger ring + superheated edges!)
+    // ---- spinning blades (cylindrical rotor hub + glowing perimeter danger ring + EMP electric freeze!)
     for (const bl of sim.blades) {
+      const jammed = bl.jamT > 0;
       dyn.cyl(bl.def.x, 0, bl.def.y, 0.16, 0.12, 0.62, 10, rgb('#252d38'), MAT.metal);
-      dyn.cyl(bl.def.x, 0.62, bl.def.y, 0.1, 0.06, 0.08, 10, rgb('#ff3b4a'), MAT.glow, 1.6);
+      dyn.cyl(bl.def.x, 0.62, bl.def.y, 0.1, 0.06, 0.08, 10, jammed ? rgb('#47e8ff') : rgb('#ff3b4a'), MAT.glow, 1.6);
       const st = new Stack(); st.T(bl.def.x, 0.45, bl.def.y).RY(-bl.ang);
       dyn.boxM(st.m, bl.def.len * 2, 0.048, 0.11, rgb('#b6c4d6'), MAT.metal);
-      st.push().T(0, 0, 0.06); dyn.boxM(st.m, bl.def.len * 2 + 0.04, 0.016, 0.025, rgb('#ff4055'), MAT.glow, 1.6); st.pop();
-      st.push().T(0, 0, -0.06); dyn.boxM(st.m, bl.def.len * 2 + 0.04, 0.016, 0.025, rgb('#ff4055'), MAT.glow, 1.6); st.pop();
+      const edgeCol = jammed ? rgb('#47e8ff') : rgb('#ff4055');
+      st.push().T(0, 0, 0.06); dyn.boxM(st.m, bl.def.len * 2 + 0.04, 0.016, 0.025, edgeCol, MAT.glow, jammed ? 0.9 : 1.6); st.pop();
+      st.push().T(0, 0, -0.06); dyn.boxM(st.m, bl.def.len * 2 + 0.04, 0.016, 0.025, edgeCol, MAT.glow, jammed ? 0.9 : 1.6); st.pop();
       for (const sd of [-1, 1]) {
         const bx = bl.def.x + Math.cos(bl.ang) * bl.def.len * sd, bz = bl.def.y + Math.sin(bl.ang) * bl.def.len * sd;
         dyn.cyl(bx, 0.38, bz, 0.11, 0.11, 0.14, 8, rgb('#d0dae6'), MAT.metal);
       }
-      fxb.ring(bl.def.x, 0.014, bl.def.y, bl.def.len - 0.06, bl.def.len + 0.02, 24, [0.42, 0.06, 0.08], 0.9);
-      lights.push({ x: bl.def.x, y: 0.72, z: bl.def.y, r: 2.8, col: [0.65, 0.1, 0.12], mode: 0, kind: 'misc' });
+      fxb.ring(bl.def.x, 0.014, bl.def.y, bl.def.len - 0.06, bl.def.len + 0.02, 24, jammed ? [0.18, 0.78, 0.95] : [0.42, 0.06, 0.08], 0.9);
+      lights.push({ x: bl.def.x, y: 0.72, z: bl.def.y, r: 2.8, col: jammed ? [0.22, 0.85, 1.1] : [0.65, 0.1, 0.12], mode: 0, kind: 'misc' });
     }
 
     // ---- ambient emitters: steam, sparks, drips
@@ -490,6 +503,34 @@ export class Renderer3D {
       fxb.billboard(pt.x, pt.z, pt.y, pt.size * 0.014 + 0.014, rx, ry, rz, ux, uy, uz, [c[0] * al * 1.4, c[1] * al * 1.4, c[2] * al * 1.4], 1.2);
     }
 
+    // ---- 3D Dash Hologram Afterimages + Expanding Floor Shockwave Rings + EMP Pulse Dome!
+    for (const ai of sim.afterimages) {
+      const k = Math.max(0, ai.t / ai.maxT);
+      const col = sim.trailColor !== '#9aa4b2' ? sim.trailColor : '#4fe0d0';
+      drawHuman(fxb, {
+        x: ai.x, y: ai.y, z: ai.z, face: ai.face, sex: a.sex, body: col, accent: col,
+        anim: ai.anim, speed: 6, grounded: true, vz: 0, landT: 0, react: 'none', dying: 0, won: false, now, dashT: 0.1, ghost: true, ghostAlpha: 0.24 * k * k,
+      }, 1);
+      fxb.billboard(ai.x, ai.z + 0.5, ai.y, 0.28 * k, rx, ry, rz, ux, uy, uz, mulc(rgb(col), 0.22 * k), 1.0);
+    }
+    for (const rg of sim.rings) {
+      const pr = Math.min(1, rg.t / rg.dur);
+      const rad = 0.16 + pr * rg.maxR;
+      const fade = (1 - pr) * (1 - pr);
+      const rc = mulc(rgb(rg.col), fade * 1.35);
+      fxb.ring(rg.x, rg.z, rg.y, Math.max(0.05, rad - 0.18), rad, 28, rc, 1.35);
+    }
+    if (sim.empWave.active) {
+      const ew = sim.empWave;
+      const pr = Math.min(1, ew.t / ew.dur);
+      const rad = 0.35 + pr * ew.maxR;
+      const fade = (1 - pr);
+      const eCol: [number, number, number] = [0.28 * fade * 2.2, 0.92 * fade * 2.2, 1.15 * fade * 2.2];
+      fxb.ring(ew.x, ew.z + 0.35, ew.y, Math.max(0.1, rad - 0.34), rad, 32, eCol, 1.8);
+      fxb.ring(ew.x, ew.z + 0.85, ew.y, Math.max(0.1, rad * 0.82 - 0.2), rad * 0.82, 28, eCol, 1.4);
+      lights.push({ x: ew.x, y: ew.z + 0.8, z: ew.y, r: ew.maxR + 3, col: [0.45 * fade * 2.6, 1.65 * fade * 2.6, 2.2 * fade * 2.6], mode: 0, kind: 'misc' });
+    }
+
     // ---- best-run ghost
     if (a.ghost) {
       const g = a.ghost; const gs = this.ghostAnim = (this.ghostAnim ?? 0) + dt * Math.min(1, g.speed / 4.4);
@@ -512,7 +553,7 @@ export class Renderer3D {
       drawHuman(dyn, {
         x: p.x, y: p.y, z: p.z, face: this.visFace, sex: a.sex, body: a.skin.body, accent: a.skin.accent,
         anim: p.anim, speed, grounded: p.grounded, vz: p.vz, landT: p.landT, react: p.react,
-        dying: dying ? sim.phaseT : 0, won, now, turnBank: this.turnBank, flashlight: horror > 0, tensionCol: tcol,
+        dying: dying ? sim.phaseT : 0, won, now, turnBank: this.turnBank, flashlight: horror > 0, tensionCol: tcol, dashT: p.dashT,
       }, 1);
       const lx = p.x - Math.cos(this.visFace) * 0.16, lz = p.y - Math.sin(this.visFace) * 0.16;
       fxb.billboard(lx, p.z + 0.68, lz, 0.14 + 0.02 * Math.sin(now * 6), rx, ry, rz, ux, uy, uz, [tcol[0] * 0.24, tcol[1] * 0.24, tcol[2] * 0.24], 1.0);
@@ -525,51 +566,59 @@ export class Renderer3D {
 
     const pl2: LightDef = { x: p.x, y: p.z + 0.85, z: p.y, r: 3.6 + (3 - horror) * 1.25, col: [tcol[0] * 0.65 + 0.22, tcol[1] * 0.65 + 0.22, tcol[2] * 0.65 + 0.22], mode: 0, kind: 'misc' };
 
-    // ---- sweeping security cameras (wall-mounted housing + volumetric amber/red sweep beam!)
+    // ---- sweeping security cameras (wall-mounted housing + volumetric amber/red sweep beam + EMP jammed droop!)
     for (const cam of sim.cams) {
       const cy = 1.56;
+      const jammed = cam.jamT > 0;
       const stC = new Stack();
-      stC.T(cam.x, cy, cam.y).RY(Math.PI / 2 - cam.yaw);
+      stC.T(cam.x, cy, cam.y).RY(Math.PI / 2 - cam.yaw).RX(jammed ? 0.45 : 0);
       dyn.boxM(stC.m, 0.16, 0.14, 0.24, rgb('#1d2530'), MAT.metal);
-      const hot = cam.alert > 0.15;
-      const lCol: [number, number, number] = hot ? [1.9, 0.2, 0.25] : [1.35, 0.92, 0.22];
-      stC.push().T(0, -0.02, 0.13); dyn.cylM(stC.m, 0.042, 0.042, 0.04, 8, lCol, MAT.glow, 1.8); stC.pop();
-      const bx = cam.x + Math.cos(cam.yaw) * 3.8;
-      const bz = cam.y + Math.sin(cam.yaw) * 3.8;
-      if (S.effects >= 1) {
-        fxb.lightCone(cam.x, cy - 0.04, cam.y, bx, 0.04, bz, 0.05, 1.15, 12, hot ? [1.2, 0.16, 0.2] : [0.95, 0.7, 0.18], hot ? 0.12 : 0.065);
+      const hot = !jammed && cam.alert > 0.15;
+      const lCol: [number, number, number] = jammed ? [0.22, 0.95, 1.3] : hot ? [1.9, 0.2, 0.25] : [1.35, 0.92, 0.22];
+      stC.push().T(0, -0.02, 0.13); dyn.cylM(stC.m, 0.042, 0.042, 0.04, 8, lCol, MAT.glow, jammed ? 0.8 : 1.8); stC.pop();
+      if (!jammed) {
+        const bx = cam.x + Math.cos(cam.yaw) * 3.8;
+        const bz = cam.y + Math.sin(cam.yaw) * 3.8;
+        if (S.effects >= 1) {
+          fxb.lightCone(cam.x, cy - 0.04, cam.y, bx, 0.04, bz, 0.05, 1.15, 12, hot ? [1.2, 0.16, 0.2] : [0.95, 0.7, 0.18], hot ? 0.12 : 0.065);
+        }
+        if (hot) lights.push({ x: bx * 0.5 + cam.x * 0.5, y: 0.9, z: bz * 0.5 + cam.y * 0.5, r: 3.4, col: [1.5, 0.2, 0.24], mode: 0, kind: 'misc' });
       }
-      if (hot) lights.push({ x: bx * 0.5 + cam.x * 0.5, y: 0.9, z: bz * 0.5 + cam.y * 0.5, r: 3.4, col: [1.5, 0.2, 0.24], mode: 0, kind: 'misc' });
     }
 
-    // ---- patrolling Stalker Hunter AI (menacing dark obsidian hunter + crimson volumetric scanner beam!)
+    // ---- patrolling Cyber-Stalker Hunter AI (towering armored predator + crimson scanner beam + EMP electric stun!)
+    let stalkerProx = 0;
     if (sim.stalker) {
       const st = sim.stalker;
       const base = c0(Math.floor(st.x), Math.floor(st.y));
-      const chasing = st.state === 'chase';
-      const alerting = st.state === 'alert';
-      const stSpeed = chasing ? 3.8 : alerting ? 0 : 1.9;
-      drawHuman(dyn, {
-        x: st.x, y: st.y, z: base, face: st.yaw, sex: 'male',
-        body: '#090b10', accent: '#360a10', anim: st.anim, speed: stSpeed,
-        grounded: true, vz: 0, landT: 0, react: 'none', dying: 0, won: false, now,
-        tensionCol: chasing ? [2.2, 0.15, 0.2] : [1.4, 0.18, 0.22],
-      }, 2);
-      shb.shade(st.x, base + 0.015, st.y, 0.38, 0.65);
-      // Glowing crimson visor eyes + sweeping scanner cone
+      const stunned = st.stunT > 0;
+      const chasing = st.state === 'chase' && !stunned;
+      const alerting = st.state === 'alert' && !stunned;
+      const dSt = Math.hypot(st.x - p.x, st.y - p.y);
+      if (!stunned && dSt < 6.5) stalkerProx = Math.max(0, Math.min(1, (6.5 - dSt) / 5.2));
+      drawStalker(dyn, { x: st.x, y: st.y, z: base, yaw: st.yaw, anim: st.anim, state: st.state, stunT: st.stunT, now });
+      shb.shade(st.x, base + 0.015, st.y, 0.44, 0.72);
       const vx = Math.cos(st.yaw), vz = Math.sin(st.yaw);
-      const ex = st.x + vx * 0.12, ez = st.y + vz * 0.12;
-      fxb.billboard(ex, base + 0.87, ez, chasing ? 0.13 : 0.09, rx, ry, rz, ux, uy, uz, [2.4, 0.14, 0.18], 1.5);
-      if (S.effects >= 1) {
-        const bx = ex + vx * (chasing ? 5.2 : 4.2), bz = ez + vz * (chasing ? 5.2 : 4.2);
-        fxb.lightCone(ex, base + 0.86, ez, bx, base + 0.14, bz, 0.07, chasing ? 1.35 : 1.05, 14, [1.6, 0.14, 0.18], chasing ? 0.13 : 0.085);
+      const ex = st.x + vx * 0.16, ez = st.y + vz * 0.16;
+      const eyeCol: [number, number, number] = stunned ? [0.35, 1.9, 2.5] : [2.4, 0.14, 0.18];
+      fxb.billboard(ex, base + 1.12, ez, chasing ? 0.16 : 0.11, rx, ry, rz, ux, uy, uz, eyeCol, 1.6);
+      if (S.effects >= 1 && !stunned) {
+        const bx = ex + vx * (chasing ? 5.4 : 4.4), bz = ez + vz * (chasing ? 5.4 : 4.4);
+        fxb.lightCone(ex, base + 1.1, ez, bx, base + 0.14, bz, 0.08, chasing ? 1.45 : 1.12, 14, [1.65, 0.14, 0.18], chasing ? 0.14 : 0.09);
       }
-      if (alerting || chasing) {
-        // Floating crimson alert diamond above hunter head
-        const alS = new Stack(); alS.T(st.x, base + 1.24 + Math.sin(now * 10) * 0.04, st.y).RY(now * 4);
-        dyn.crystalM(alS.m, 0.07, 0.13, 0.07, rgb('#ff2e44'), MAT.glow, 2.0);
+      if (stunned) {
+        fxb.ring(st.x, base + 0.65 + Math.sin(now * 14) * 0.25, st.y, 0.34, 0.44, 16, [0.35, 1.5, 2.2], 1.5);
+      } else if (alerting || chasing) {
+        const alS = new Stack(); alS.T(st.x, base + 1.52 + Math.sin(now * 10) * 0.04, st.y).RY(now * 4);
+        dyn.crystalM(alS.m, 0.08, 0.14, 0.08, rgb('#ff2e44'), MAT.glow, 2.0);
       }
-      lights.push({ x: st.x + vx * 0.5, y: base + 1.0, z: st.y + vz * 0.5, r: chasing ? 5.2 : 3.8, col: [1.6, 0.16, 0.2], mode: 0, kind: 'misc' });
+      lights.push({ x: st.x + vx * 0.5, y: base + 1.15, z: st.y + vz * 0.5, r: stunned ? 4.4 : chasing ? 5.6 : 4.0, col: stunned ? [0.3, 1.4, 2.1] : [1.65, 0.16, 0.2], mode: 0, kind: 'misc' });
+    }
+    // Rotating red emergency alarm beacon during Lockdown Panic, Camera Alarm, or Stalker Chase
+    const redAlert = sim.panic.active || sim.stalker?.state === 'chase' || sim.cams.some((c) => c.alert >= 0.8);
+    if (redAlert && !dark) {
+      const ang = now * 4.2;
+      lights.push({ x: p.x + Math.cos(ang) * 3.2, y: 2.15, z: p.y + Math.sin(ang) * 3.2, r: 7.5, col: [1.55, 0.12, 0.16], mode: 0, kind: 'misc' });
     }
 
     // ---- horror layer (purely cosmetic)
@@ -751,8 +800,8 @@ export class Renderer3D {
       gl.uniform1i(this.U(this.uniPO, this.pPost, 'uScene'), 0);
       gl.uniform1i(this.U(this.uniPO, this.pPost, 'uBloom'), 1);
       gl.uniform1f(this.U(this.uniPO, this.pPost, 'uBloomI'), S.effects >= 2 ? 0.50 : 0.34);
-      const glitchAmt = sim.rev.t > 0 ? 1.0 : sim.rev.warn > 0 ? 0.45 : 0.0;
-      const chromaAmt = S.reducedFlash ? 0.0 : (0.0009 + tl * 0.0008 + (sim.panic.active ? 0.0025 : 0) + glitchAmt * 0.005);
+      const glitchAmt = Math.max(sim.rev.t > 0 ? 1.0 : sim.rev.warn > 0 ? 0.45 : 0.0, stalkerProx * 0.65);
+      const chromaAmt = S.reducedFlash ? 0.0 : (0.0009 + tl * 0.0008 + (sim.panic.active ? 0.0025 : 0) + glitchAmt * 0.005 + (sim.empWave.active ? 0.004 : 0));
       gl.uniform1f(this.U(this.uniPO, this.pPost, 'uChroma'), chromaAmt);
       gl.uniform1f(this.U(this.uniPO, this.pPost, 'uGrain'), S.reducedFlash ? 0.0 : (horror > 0 ? 0.022 : 0.012));
       gl.uniform1f(this.U(this.uniPO, this.pPost, 'uTime'), now);
@@ -820,6 +869,13 @@ export class Renderer3D {
         ctx.lineTo(cx + Math.cos(ang) * r1, cy + Math.sin(ang) * r1); ctx.stroke();
       }
       ctx.restore();
+    }
+    if (sim.empWave.active && !S.reducedFlash) {
+      const k = Math.max(0, 1 - sim.empWave.t / sim.empWave.dur);
+      const eg = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.22, W / 2, H / 2, Math.max(W, H) * 0.72);
+      eg.addColorStop(0, 'rgba(71,232,255,0)');
+      eg.addColorStop(1, `rgba(71,232,255,${0.26 * k})`);
+      ctx.fillStyle = eg; ctx.fillRect(0, 0, W, H);
     }
     if (sim.slowMo > 0 && !S.reducedFlash) {
       const k = Math.min(1, sim.slowMo / 0.14) * 0.22;

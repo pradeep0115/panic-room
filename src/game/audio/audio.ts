@@ -8,9 +8,10 @@ class AudioEngine {
   private ctx: AudioContext | null = null;
   private master!: GainNode;
   private bus!: Record<Bus, GainNode>;
+  private space!: GainNode; // subtle chamber echo bus
   private noiseBuf: AudioBuffer | null = null;
   private ambient: { osc: OscillatorNode[]; gain: GainNode; filt: BiquadFilterNode } | null = null;
-  private music: { gain: GainNode; pulse: GainNode; pad: GainNode[]; timer: number } | null = null;
+  private music: { gain: GainNode; pulse: GainNode; pad: GainNode[]; timer: number; step: number } | null = null;
   private s: Pick<Settings, 'master' | 'music' | 'sfx' | 'ambient' | 'mute'> = { master: 0.8, music: 0.6, sfx: 0.9, ambient: 0.7, mute: false };
   private tension = 0;
   private lastStep = 0;
@@ -25,8 +26,18 @@ class AudioEngine {
         this.ctx = new AC();
         this.master = this.ctx.createGain();
         this.master.connect(this.ctx.destination);
+        // Dark concrete chamber feedback delay bus for rich spatial atmosphere
+        this.space = this.ctx.createGain();
+        this.space.gain.value = 0.24;
+        const dly = this.ctx.createDelay(0.6); dly.delayTime.value = 0.21;
+        const fb = this.ctx.createGain(); fb.gain.value = 0.34;
+        const df = this.ctx.createBiquadFilter(); df.type = 'lowpass'; df.frequency.value = 1650;
+        this.space.connect(dly); dly.connect(df); df.connect(fb); fb.connect(dly); df.connect(this.master);
+
         this.bus = { sfx: this.ctx.createGain(), music: this.ctx.createGain(), ambient: this.ctx.createGain() };
         (Object.keys(this.bus) as Bus[]).forEach((k) => this.bus[k].connect(this.master));
+        this.bus.sfx.connect(this.space);
+        this.bus.music.connect(this.space);
         const len = this.ctx.sampleRate * 1;
         this.noiseBuf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
         const d = this.noiseBuf.getChannelData(0);
@@ -95,6 +106,29 @@ class AudioEngine {
       case 'scare': this.noise(0.5, 0.5, 5000, 800, 1.5, 'highpass'); this.tone(90, 0.6, 'sawtooth', 0.3, { slide: 40 }); this.tone(1200, 0.35, 'square', 0.12, { slide: 300 }); this.tone(1260, 0.35, 'square', 0.1, { slide: 320 }); break;
       case 'jump': this.tone(260, 0.16, 'triangle', 0.16, { slide: 520 }); break;
       case 'dash': this.noise(0.16, 0.24, 3200, 500, 1.8, 'bandpass'); this.tone(440, 0.14, 'sawtooth', 0.08, { slide: 180 }); break;
+      case 'emp':
+        // Massive sci-fi bass drop + rising capacitor discharge + electric crackle
+        this.tone(180, 0.42, 'sine', 0.44, { slide: 34 });
+        this.tone(860, 0.22, 'sawtooth', 0.14, { slide: 140 });
+        this.tone(1420, 0.18, 'triangle', 0.12, { delay: 0.05, slide: 420 });
+        this.noise(0.38, 0.28, 4800, 620, 1.4, 'bandpass');
+        break;
+      case 'stalker-stun':
+        this.tone(540, 0.48, 'sawtooth', 0.16, { slide: 68 });
+        this.tone(290, 0.42, 'square', 0.09, { delay: 0.06, slide: 55 });
+        this.noise(0.32, 0.18, 3600, 900, 3.2, 'bandpass', 0.08);
+        break;
+      case 'stalker-step':
+        this.tone(72, 0.11, 'sine', 0.22, { slide: 38 });
+        this.noise(0.08, 0.11, 950, 260, 2.0, 'lowpass');
+        break;
+      case 'overseer':
+        // Tactical radio squelch + low formant robotic intercom cadence
+        this.noise(0.07, 0.11, 2800, 1400, 3.5, 'bandpass');
+        this.tone(210, 0.09, 'sawtooth', 0.055, { delay: 0.04, slide: 175 });
+        this.tone(165, 0.11, 'sawtooth', 0.05, { delay: 0.14, slide: 145 });
+        this.noise(0.05, 0.07, 3400, 2100, 4.0, 'bandpass', 0.26);
+        break;
       case 'nearmiss': this.tone(740, 0.09, 'triangle', 0.15, { slide: 1180 }); this.tone(1180, 0.14, 'sine', 0.13, { delay: 0.05, slide: 1560 }); break;
       case 'stalker-alert': this.tone(110, 0.55, 'sawtooth', 0.24, { slide: 75 }); this.tone(116, 0.55, 'sawtooth', 0.2, { slide: 72 }); this.noise(0.3, 0.16, 1800, 300, 2); break;
       case 'cam-alert': this.tone(1320, 0.08, 'square', 0.12); this.tone(1320, 0.1, 'square', 0.12, { delay: 0.11 }); break;
@@ -161,21 +195,57 @@ class AudioEngine {
     const mg = c.createGain(); mg.gain.value = 0.0001; mg.gain.setTargetAtTime(mode === 'menu' ? 0.25 : 0.12, c.currentTime, 2);
     mg.connect(this.bus.music);
     const pad = chord.map((semi) => { const g = c.createGain(); g.gain.value = 0.28; const o = c.createOscillator(); o.type = 'sine'; o.frequency.value = base * 2 * Math.pow(2, semi / 12); o.connect(g); g.connect(mg); o.start(); this.ambient!.osc.push(o); return g; });
-    const pulse = c.createGain(); pulse.gain.value = 0; pulse.connect(mg);
-    const state = { gain: mg, pulse, pad, timer: 0 };
+    const pulse = c.createGain(); pulse.gain.value = 1; pulse.connect(mg);
+    const state = { gain: mg, pulse, pad, timer: 0, step: 0 };
+    const arpNotes = [chord[0], chord[1], chord[2], chord[1] + 12, chord[2], chord[0] + 12, chord[1], chord[0] + 7];
     const tick = () => {
       if (this.music !== state) return;
       const t = this.tension;
-      const delayMs = t >= 4 ? 330 : t >= 3 ? 470 : t >= 2 ? 680 : 920;
-      if (this.ready && t >= 1) {
-        const o = c.createOscillator(); o.type = 'sine'; o.frequency.value = base; const g = c.createGain();
-        const now = c.currentTime; g.gain.setValueAtTime(0.0001, now); g.gain.exponentialRampToValueAtTime(0.14 + t * 0.075, now + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
-        o.connect(g); g.connect(pulse); pulse.gain.value = 1; o.start(now); o.stop(now + 0.25);
-        if (t >= 3) this.tone(920 + wIdx * 30, 0.045, 'square', 0.045, { bus: 'music', delay: delayMs / 2000 });
+      const st = state.step++;
+      const stepMs = mode === 'menu' ? 360 : t >= 4 ? 145 : t >= 3 ? 175 : t >= 2 ? 215 : t >= 1 ? 265 : 340;
+      if (this.ready) {
+        const now = c.currentTime;
+        // 1. Sub-bass industrial pulse on downbeats
+        if (st % 4 === 0 && (mode === 'menu' || t >= 1)) {
+          const o = c.createOscillator(); o.type = 'sine';
+          const g = c.createGain();
+          o.frequency.setValueAtTime(base * 2, now);
+          o.frequency.exponentialRampToValueAtTime(base, now + 0.09);
+          g.gain.setValueAtTime(0.0001, now);
+          g.gain.exponentialRampToValueAtTime(mode === 'menu' ? 0.14 : 0.16 + t * 0.075, now + 0.012);
+          g.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
+          o.connect(g); g.connect(pulse); o.start(now); o.stop(now + 0.26);
+        }
+        // 2. Haunting dark-synth arpeggio (menu & tension >= 1)
+        if ((mode === 'menu' && st % 2 === 0) || t >= 1) {
+          const semi = arpNotes[st % arpNotes.length];
+          const freq = base * (t >= 3 ? 4 : 2) * Math.pow(2, semi / 12);
+          const o = c.createOscillator(); o.type = t >= 3 ? 'sawtooth' : 'triangle';
+          const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = mode === 'menu' ? 680 : 520 + t * 380;
+          const g = c.createGain();
+          g.gain.setValueAtTime(0.0001, now);
+          g.gain.exponentialRampToValueAtTime(mode === 'menu' ? 0.055 : 0.05 + t * 0.024, now + 0.01);
+          g.gain.exponentialRampToValueAtTime(0.0001, now + stepMs / 1000 * 0.92);
+          o.frequency.value = freq;
+          o.connect(f); f.connect(g); g.connect(pulse); o.start(now); o.stop(now + stepMs / 1000 + 0.05);
+        }
+        // 3. Industrial metallic percussion (hats + punchy snare at Tension >= 2)
+        if (t >= 2 && this.noiseBuf) {
+          const isSnare = st % 4 === 2;
+          const src = c.createBufferSource(); src.buffer = this.noiseBuf;
+          const flt = c.createBiquadFilter(); flt.type = isSnare ? 'bandpass' : 'highpass';
+          flt.frequency.value = isSnare ? 1450 : 5200;
+          const g = c.createGain();
+          const v = isSnare ? 0.06 + t * 0.022 : 0.025 + t * 0.012;
+          g.gain.setValueAtTime(0.0001, now);
+          g.gain.exponentialRampToValueAtTime(v, now + 0.006);
+          g.gain.exponentialRampToValueAtTime(0.0001, now + (isSnare ? 0.13 : 0.045));
+          src.connect(flt); flt.connect(g); g.connect(pulse); src.start(now); src.stop(now + 0.18);
+        }
       }
-      state.timer = window.setTimeout(tick, delayMs);
+      state.timer = window.setTimeout(tick, stepMs);
     };
-    state.timer = window.setTimeout(tick, 700);
+    state.timer = window.setTimeout(tick, 320);
     this.music = state;
   }
   stopBed() {

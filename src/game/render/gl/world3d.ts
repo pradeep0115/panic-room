@@ -83,43 +83,56 @@ export function emitCell(
     const topC = mulc(base, 1.28);
     b.box(sx, FLOOR_BOT, sz, sw, top - FLOOR_BOT, sw, base, MAT.wall, 0, skip, [topC, base, mulc(base, 1.0), mulc(base, 0.86), mulc(base, 0.94), mulc(base, 0.8)]);
     if (shrink === 0) {
-      const trim = mulc(base, 0.52);
+      const trim = mulc(base, 0.46);
+      const pilaster = mulc(base, 0.56);
       const haz = rgb('#d9b02a');
-      // Architectural metal baseboard + crown trim + diagonal hazard band on exposed faces
+      const isBay = ((x + y) % 3 === 0);
+      const isHaz = c.closed || ((x + y) % 5 === 0);
+      // Architectural metal baseboard, recessed dado trim, structural vertical pilasters & selective hazard bands
       if (!(skip & 4)) { // +Z face
-        b.box(x, 0, y + 0.985, 1, 0.11, 0.035, trim, MAT.metal);
-        b.box(x, WALL_H - 0.08, y + 0.985, 1, 0.08, 0.035, trim, MAT.metal);
-        if (!c.closed) b.quad([x, 0.30, y + 1.005], [x + 1, 0.30, y + 1.005], [x + 1, 0.44, y + 1.005], [x, 0.44, y + 1.005], [0, 0, 1], haz, 0, MAT.hazard);
-        else b.quad([x, 0.80, y + 1.005], [x + 1, 0.80, y + 1.005], [x + 1, 0.98, y + 1.005], [x, 0.98, y + 1.005], [0, 0, 1], haz, 0.15, MAT.hazard);
+        b.box(x, 0, y + 0.985, 1, 0.12, 0.04, trim, MAT.metal);
+        b.box(x, WALL_H - 0.09, y + 0.985, 1, 0.09, 0.04, trim, MAT.metal);
+        if (isBay) b.box(x + 0.02, 0.12, y + 0.975, 0.14, WALL_H - 0.21, 0.065, pilaster, MAT.metal);
+        if (isHaz) b.quad([x, c.closed ? 0.80 : 0.28, y + 1.006], [x + 1, c.closed ? 0.80 : 0.28, y + 1.006], [x + 1, c.closed ? 0.98 : 0.41, y + 1.006], [x, c.closed ? 0.98 : 0.41, y + 1.006], [0, 0, 1], haz, c.closed ? 0.15 : 0, MAT.hazard);
+        else b.box(x, 0.72, y + 0.992, 1, 0.045, 0.02, trim, MAT.metal);
       }
       if (!(skip & 8)) { // -Z face
-        b.box(x, 0, y - 0.02, 1, 0.11, 0.035, trim, MAT.metal);
-        b.box(x, WALL_H - 0.08, y - 0.02, 1, 0.08, 0.035, trim, MAT.metal);
-        if (!c.closed) b.quad([x + 1, 0.30, y - 0.005], [x, 0.30, y - 0.005], [x, 0.44, y - 0.005], [x + 1, 0.44, y - 0.005], [0, 0, -1], haz, 0, MAT.hazard);
+        b.box(x, 0, y - 0.025, 1, 0.12, 0.04, trim, MAT.metal);
+        b.box(x, WALL_H - 0.09, y - 0.025, 1, 0.09, 0.04, trim, MAT.metal);
+        if (isBay) b.box(x + 0.84, 0.12, y - 0.04, 0.14, WALL_H - 0.21, 0.065, pilaster, MAT.metal);
+        if (isHaz && !c.closed) b.quad([x + 1, 0.28, y - 0.006], [x, 0.28, y - 0.006], [x, 0.41, y - 0.006], [x + 1, 0.41, y - 0.006], [0, 0, -1], haz, 0, MAT.hazard);
+        else if (!c.closed) b.box(x, 0.72, y - 0.012, 1, 0.045, 0.02, trim, MAT.metal);
       }
       if (!(skip & 16)) { // +X face
-        b.box(x + 0.985, 0, y, 0.035, 0.11, 1, trim, MAT.metal);
-        b.box(x + 0.985, WALL_H - 0.08, y, 0.035, 0.08, 1, trim, MAT.metal);
-        if (!c.closed) b.quad([x + 1.005, 0.30, y + 1], [x + 1.005, 0.30, y], [x + 1.005, 0.44, y], [x + 1.005, 0.44, y + 1], [1, 0, 0], haz, 0, MAT.hazard);
+        b.box(x + 0.985, 0, y, 0.04, 0.12, 1, trim, MAT.metal);
+        b.box(x + 0.985, WALL_H - 0.09, y, 0.04, 0.09, 1, trim, MAT.metal);
+        if (isBay) b.box(x + 0.975, 0.12, y + 0.02, 0.065, WALL_H - 0.21, 0.14, pilaster, MAT.metal);
+        if (isHaz && !c.closed) b.quad([x + 1.006, 0.28, y + 1], [x + 1.006, 0.28, y], [x + 1.006, 0.41, y], [x + 1.006, 0.41, y + 1], [1, 0, 0], haz, 0, MAT.hazard);
+        else if (!c.closed) b.box(x + 0.992, 0.72, y, 0.02, 0.045, 1, trim, MAT.metal);
       }
       if (!(skip & 32)) { // -X face
-        b.box(x - 0.02, 0, y, 0.035, 0.11, 1, trim, MAT.metal);
-        b.box(x - 0.02, WALL_H - 0.08, y, 0.035, 0.08, 1, trim, MAT.metal);
-        if (!c.closed) b.quad([x - 0.005, 0.30, y], [x - 0.005, 0.30, y + 1], [x - 0.005, 0.44, y + 1], [x - 0.005, 0.44, y], [-1, 0, 0], haz, 0, MAT.hazard);
+        b.box(x - 0.025, 0, y, 0.04, 0.12, 1, trim, MAT.metal);
+        b.box(x - 0.025, WALL_H - 0.09, y, 0.04, 0.09, 1, trim, MAT.metal);
+        if (isBay) b.box(x - 0.04, 0.12, y + 0.84, 0.065, WALL_H - 0.21, 0.14, pilaster, MAT.metal);
+        if (isHaz && !c.closed) b.quad([x - 0.006, 0.28, y], [x - 0.006, 0.28, y + 1], [x - 0.006, 0.41, y + 1], [x - 0.006, 0.41, y], [-1, 0, 0], haz, 0, MAT.hazard);
+        else if (!c.closed) b.box(x - 0.012, 0.72, y, 0.02, 0.045, 1, trim, MAT.metal);
       }
     }
     return;
   }
 
-  // Floors
+  // Floors with subtle baked wall-proximity Ambient Occlusion so rooms feel weighty & grounded!
   let base = par ? floorA : floorB;
   let fmat: number = MAT.floor;
   if (c.ch === 'H' || c.ch === 'D' || c.ch === 'A') { base = rgb('#343f4d'); fmat = MAT.metal; }
   if (c.ch === 'T') base = rgb('#3a2662');
   if (c.ch === 'C') base = par ? rgb('#5a5049') : rgb('#4f463f');
   if (c.ch === 'R') base = par ? rgb('#4b5360') : rgb('#434a57');
-  const col = mulc(base, 0.9 + n * 0.18);
-  const topC = mulc(col, 1.2);
+  let wallAdj = 0;
+  for (const o of nb) if (o && (o.kind === 'wall' || o.closed)) wallAdj++;
+  const aoK = 1 - Math.min(0.24, wallAdj * 0.09);
+  const col = mulc(base, (0.9 + n * 0.18) * aoK);
+  const topC = mulc(col, 1.18);
   b.box(sx, FLOOR_BOT, sz, sw, top - FLOOR_BOT, sw, col, fmat, 0, skip, [topC, col, mulc(col, 0.72), mulc(col, 0.56), mulc(col, 0.64), mulc(col, 0.52)]);
   if (shrink > 0) return;
 

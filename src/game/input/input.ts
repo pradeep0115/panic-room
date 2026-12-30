@@ -11,6 +11,7 @@ class InputState {
   private interactQueued = false;
   private jumpQueued = false; // latches taps shorter than one frame
   private dashQueued = false;
+  private empQueued = false;
   onPause: (() => void) | null = null;
   onRestart: (() => void) | null = null;
   joySens = 1;
@@ -53,13 +54,15 @@ class InputState {
     window.removeEventListener('blur', this.clear);
     this.clear();
   }
-  clear = () => { this.keys.clear(); this.joy = { x: 0, y: 0 }; this.touchJump = false; this.interactQueued = false; this.jumpQueued = false; this.dashQueued = false; };
+  clear = () => { this.keys.clear(); this.joy = { x: 0, y: 0 }; this.touchJump = false; this.interactQueued = false; this.jumpQueued = false; this.dashQueued = false; this.empQueued = false; };
   private consumeJump() { const j = this.jumpQueued; this.jumpQueued = false; return j; }
   private consumeInteract() { const j = this.interactQueued; this.interactQueued = false; return j; }
   private consumeDash() { const d = this.dashQueued; this.dashQueued = false; return d; }
+  private consumeEmp() { const e = this.empQueued; this.empQueued = false; return e; }
   queueJump() { this.jumpQueued = true; }
   queueInteract() { this.interactQueued = true; }
   queueDash() { this.dashQueued = true; }
+  queueEmp() { this.empQueued = true; }
 
   private kd = (e: KeyboardEvent) => {
     const t = e.target as HTMLElement | null;
@@ -70,6 +73,7 @@ class InputState {
     this.keys.add(k);
     if (k === ' ' || k === 'spacebar') this.jumpQueued = true;
     if (k === 'shift' || k === 'k') this.dashQueued = true;
+    if (k === 'f' || k === 'g') this.empQueued = true;
     if (k === 'escape' || k === 'p') this.onPause?.();
     if (k === 'r') this.onRestart?.();
     if (k === 'c') this.onCamera?.();
@@ -89,6 +93,7 @@ class InputState {
     if (edge(0)) this.jumpQueued = true; // A / Cross -> Jump
     if (edge(2)) this.interactQueued = true; // X / Square -> Interact
     if (edge(1) || edge(5)) this.dashQueued = true; // B / RB -> Tactical Dash
+    if (edge(4)) this.empQueued = true; // LB -> EMP Pulse
     if (edge(3)) this.onCamera?.(); // Y / Triangle -> Camera
     if (edge(9)) this.onPause?.(); // Start -> Pause
     if (edge(8)) this.onMap?.(); // Select / Back -> Map
@@ -143,7 +148,7 @@ class InputState {
       wx = c * f - s2 * sx; wy = s2 * f + c * sx;
       const m2 = Math.hypot(wx, wy), sm = Math.min(1, Math.hypot(sx, sy));
       if (m2 > 0) { wx = (wx / m2) * sm; wy = (wy / m2) * sm; }
-      return { mx: wx, my: wy, jump: k.has(' ') || k.has('spacebar') || this.touchJump || gp.jump || this.consumeJump(), interact: this.consumeInteract(), dash: this.consumeDash() };
+      return { mx: wx, my: wy, jump: k.has(' ') || k.has('spacebar') || this.touchJump || gp.jump || this.consumeJump(), interact: this.consumeInteract(), dash: this.consumeDash(), emp: this.consumeEmp() };
     }
     if (kb && this.moveMode === 'grid') { wx = sx; wy = sy; }
     const mag = Math.hypot(wx, wy);
@@ -153,7 +158,7 @@ class InputState {
     this.interactQueued = false;
     const jump = k.has(' ') || k.has('spacebar') || this.touchJump || gp.jump || this.jumpQueued;
     this.jumpQueued = false;
-    return { mx: wx, my: wy, jump, interact, dash: this.consumeDash() };
+    return { mx: wx, my: wy, jump, interact, dash: this.consumeDash(), emp: this.consumeEmp() };
   }
 }
 

@@ -15,7 +15,9 @@ export interface HumanPose {
   turnBank?: number; // subtle lean into turns
   flashlight?: boolean; // draw tactical flashlight in right hand
   tensionCol?: [number, number, number]; // diegetic backpack status strip color
+  dashT?: number; // forward aerodynamic dash-lunge pose
   ghost?: boolean;
+  ghostAlpha?: number;
   hideHead?: boolean;
 }
 
@@ -24,12 +26,13 @@ const HAIR = ['#241812', '#472d18', '#15161b', '#6d4520'];
 export const HUMAN_H = 0.98;
 
 export function drawHuman(b: Batch, o: HumanPose, seed = 0) {
+  const ga = o.ghostAlpha ?? 0.7;
   const bx = (m: M4, w: number, h: number, d: number, c: [number, number, number], mat = 0, em = 0) =>
-    o.ghost ? b.boxM(m, w, h, d, c, MAT.glow, 0.7) : b.boxM(m, w, h, d, c, mat, em);
+    o.ghost ? b.boxM(m, w, h, d, c, MAT.glow, ga) : b.boxM(m, w, h, d, c, mat, em);
   const cy = (m: M4, rB: number, rT: number, h: number, segs: number, c: [number, number, number], mat = 0, em = 0) =>
-    o.ghost ? b.cylM(m, rB, rT, h, segs, c, MAT.glow, 0.7) : b.cylM(m, rB, rT, h, segs, c, mat, em);
+    o.ghost ? b.cylM(m, rB, rT, h, segs, c, MAT.glow, ga) : b.cylM(m, rB, rT, h, segs, c, mat, em);
   const el = (m: M4, rx: number, ry: number, rz: number, segs: number, rings: number, c: [number, number, number], mat = 0, em = 0) =>
-    o.ghost ? b.ellipsoidM(m, rx, ry, rz, segs, rings, c, MAT.glow, 0.7) : b.ellipsoidM(m, rx, ry, rz, segs, rings, c, mat, em);
+    o.ghost ? b.ellipsoidM(m, rx, ry, rz, segs, rings, c, MAT.glow, ga) : b.ellipsoidM(m, rx, ry, rz, segs, rings, c, mat, em);
 
   const female = o.sex === 'female';
   const skin = rgb(SKIN_TONES[seed % SKIN_TONES.length]);
@@ -63,10 +66,11 @@ export function drawHuman(b: Batch, o: HumanPose, seed = 0) {
   // Death topple
   if (o.dying > 0) { const q = Math.min(1, o.dying * 1.6); S.T(0, 0.08 * q, -0.1 * q); S.RX(-q * 1.48); }
 
-  // Athletic lean into sprint & bank into turns
+  // Athletic lean into sprint, dramatic aerodynamic lunge during Dash & bank into turns
   S.push();
   if (o.turnBank) S.RZ(Math.max(-0.22, Math.min(0.22, o.turnBank)));
-  if (moving) S.RX(0.15 * run);
+  if (o.dashT && o.dashT > 0) S.RX(0.42);
+  else if (moving) S.RX(0.16 * run);
   if (air) S.RX(o.vz > 0 ? -0.08 : 0.14);
   if (squash > 0) S.RX(squash * 0.12);
 
@@ -148,10 +152,10 @@ export function drawHuman(b: Batch, o: HumanPose, seed = 0) {
   const surprised = o.react === 'surprise' || o.won;
   const afraid = o.react === 'fear';
   for (const side of [-1, 1]) {
-    const holdsLight = !!o.flashlight && side === -1 && !surprised && !afraid && o.dying <= 0;
-    let a = holdsLight ? -0.78 : (moving ? -sw * side * 1.02 : Math.sin(o.now * 1.6 + side) * 0.035);
-    let spread = holdsLight ? 0.05 : 0.08;
-    let elbow = holdsLight ? 0.68 : (moving ? 0.55 + Math.max(0, Math.sin(ph) * side) * 0.45 : 0.22);
+    const holdsLight = !!o.flashlight && side === -1 && !surprised && !afraid && o.dying <= 0 && !(o.dashT && o.dashT > 0);
+    let a = o.dashT && o.dashT > 0 ? 0.92 : holdsLight ? -0.78 : (moving ? -sw * side * 1.02 : Math.sin(o.now * 1.6 + side) * 0.035);
+    let spread = o.dashT && o.dashT > 0 ? 0.24 : holdsLight ? 0.05 : 0.08;
+    let elbow = o.dashT && o.dashT > 0 ? 0.25 : holdsLight ? 0.68 : (moving ? 0.55 + Math.max(0, Math.sin(ph) * side) * 0.45 : 0.22);
     if (air && !holdsLight) { a = -0.92 * (o.vz > 0 ? 1.3 : 0.8); spread = 0.45; elbow = 0.34; }
     if (surprised) { a = -2.65; spread = 0.34; elbow = 0.15; }
     if (afraid) { a = -1.45; spread = -0.14; elbow = 1.72; }
@@ -220,5 +224,74 @@ export function drawHuman(b: Batch, o: HumanPose, seed = 0) {
       S.push().T(0, 0.01, -hs * 0.30); el(S.m, hs * 0.50, hs * 0.34, hs * 0.28, 10, 5, hair, MAT.cloth); S.pop();
     }
   }
+  S.pop();
+}
+
+/** Towering biomechanical Cyber-Stalker Hunter with hunched predator chassis, glowing ribs & EMP stun pose. */
+export function drawStalker(
+  b: Batch,
+  o: { x: number; y: number; z: number; yaw: number; anim: number; state: 'patrol' | 'alert' | 'chase'; stunT: number; now: number },
+) {
+  const stunned = o.stunT > 0;
+  const chasing = o.state === 'chase' && !stunned;
+  const spd = stunned ? 0 : chasing ? 1.0 : o.state === 'alert' ? 0.15 : 0.55;
+  const ph = o.anim * (chasing ? 13 : 8.5);
+  const sw = Math.sin(ph) * 0.72 * spd;
+  const jitter = stunned ? Math.sin(o.now * 55) * 0.045 : 0;
+
+  const obsidian = rgb('#0b0e14');
+  const armor = rgb('#1b222e');
+  const darkMetal = rgb('#121720');
+  const core: [number, number, number] = stunned ? [0.28, 1.85, 2.4] : chasing ? [2.5, 0.16, 0.22] : [1.65, 0.16, 0.22];
+
+  const S = new Stack();
+  S.T(o.x + jitter, o.z + (chasing ? Math.abs(Math.sin(ph)) * 0.05 : 0), o.y);
+  S.RY(Math.PI / 2 - o.yaw);
+
+  // Towering reverse-jointed predator legs (height ~1.26)
+  const hipY = 0.62;
+  for (const side of [-1, 1]) {
+    S.push().T(side * 0.10, hipY, 0).RX(sw * side + (stunned ? side * 0.12 : 0));
+    S.push().T(0, -0.16, 0); b.cylM(S.m, 0.044, 0.062, 0.32, 8, armor, MAT.metal); S.pop();
+    S.T(0, -0.32, 0).RX(-0.42 - Math.max(0, -sw * side) * 0.45);
+    b.ellipsoidM(S.m, 0.048, 0.048, 0.048, 8, 5, obsidian, MAT.metal);
+    S.push().T(0, -0.16, 0); b.cylM(S.m, 0.032, 0.046, 0.32, 8, darkMetal, MAT.metal); S.pop();
+    S.push().T(0, -0.31, 0.045); b.boxM(S.m, 0.085, 0.045, 0.16, armor, MAT.metal); S.pop();
+    S.pop();
+  }
+
+  // Hunched armored torso + glowing crimson/cyan reactor core + dorsal spine blades
+  S.T(0, hipY + 0.04, 0);
+  S.RX(stunned ? -0.22 + Math.sin(o.now * 38) * 0.12 : chasing ? 0.34 : 0.18);
+  S.push().T(0, 0.21, 0);
+  b.cylM(S.m, 0.11, 0.19, 0.42, 10, obsidian, MAT.metal);
+  // Armored rib plates + pulsing reactor slit on chest
+  b.boxM(S.m, 0.28, 0.24, 0.22, armor, MAT.metal);
+  S.push().T(0, 0.02, 0.115); b.boxM(S.m, 0.14, 0.08, 0.025, core, MAT.glow, stunned ? 2.2 : 1.9); S.pop();
+  for (let r = 0; r < 3; r++) {
+    S.push().T(0, -0.08 + r * 0.09, -0.125).RX(-0.45);
+    b.boxM(S.m, 0.055, 0.11, 0.045, armor, MAT.metal);
+    S.pop();
+  }
+  S.pop();
+
+  // Long clawed cyber-arms with spiked shoulder pauldrons
+  for (const side of [-1, 1]) {
+    const reach = stunned ? -0.35 + Math.sin(o.now * 42 + side) * 0.25 : chasing ? -1.15 - sw * side * 0.55 : -0.35 - sw * side * 0.45;
+    S.push().T(side * 0.21, 0.36, 0).RZ(-side * 0.18).RX(reach);
+    b.ellipsoidM(S.m, 0.078, 0.068, 0.078, 8, 5, armor, MAT.metal);
+    S.push().T(0, -0.16, 0); b.cylM(S.m, 0.036, 0.048, 0.32, 8, obsidian, MAT.metal); S.pop();
+    S.T(0, -0.32, 0).RX(chasing ? -0.55 : -0.28);
+    S.push().T(0, -0.15, 0); b.cylM(S.m, 0.026, 0.036, 0.30, 8, darkMetal, MAT.metal); S.pop();
+    // Glowing forearm blade-claw
+    S.push().T(0, -0.32, 0.03); b.boxM(S.m, 0.028, 0.16, 0.055, core, MAT.glow, 1.4); S.pop();
+    S.pop();
+  }
+
+  // Faceless obsidian predator helm + twin glowing optical visor slit
+  S.T(0, 0.47, 0.06);
+  if (stunned) S.RY(Math.sin(o.now * 32) * 0.45);
+  b.ellipsoidM(S.m, 0.105, 0.125, 0.13, 10, 6, obsidian, MAT.metal);
+  S.push().T(0, 0.01, 0.115); b.boxM(S.m, 0.135, 0.032, 0.028, core, MAT.glow, 2.4); S.pop();
   S.pop();
 }

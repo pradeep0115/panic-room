@@ -15,6 +15,7 @@ import { scoreRun, type RunResult } from '../../game/scoring/scoring';
 import { ACHIEVEMENTS, SKINS, evaluate } from '../../systems/achievements/achievements';
 import { SHOP_SKINS, getBeam, getTrail, runCoins } from '../../systems/shop/shop';
 import { recordMissionProgress, todayKey } from '../../systems/missions/missions';
+import { pickOverseerLine, resetOverseerCooldowns, type OverseerTransmission, type OverseerTrigger } from '../../systems/overseer/overseer';
 import { submitScore } from '../../systems/online/online';
 import { rankInfo, rankPoints, totalCleared } from '../../systems/rankings/rankings';
 import { emptyRecord, getSave, updateSave, useSave } from '../../systems/save/save';
@@ -31,13 +32,13 @@ interface Hud {
   time: number; deaths: number; got: number; total: number; tension: number; panic: number;
   clue: string; prompt: string; phase: string; fakeWin: boolean; alarm: boolean;
   rev: boolean; revWarn: boolean; locked: boolean;
-  dashCd: number; combo: number; comboScore: number; nearMisses: number; stalkerState: string;
+  dashCd: number; empCd: number; combo: number; comboScore: number; nearMisses: number; stalkerState: string; stalkerStun: number;
 }
 const H0: Hud = {
   time: 0, deaths: 0, got: 0, total: 0, tension: 0, panic: -1,
   clue: '', prompt: '', phase: 'ready', fakeWin: false, alarm: false,
   rev: false, revWarn: false, locked: false,
-  dashCd: 0, combo: 0, comboScore: 0, nearMisses: 0, stalkerState: '',
+  dashCd: 0, empCd: 0, combo: 0, comboScore: 0, nearMisses: 0, stalkerState: '', stalkerStun: 0,
 };
 
 interface Done {
@@ -103,6 +104,7 @@ export function GameView({
   const [paused, setPaused] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [banner, setBanner] = useState(null as { text: string; sub?: string; tone: string } | null);
+  const [overseer, setOverseer] = useState(null as OverseerTransmission | null);
   const [nearPop, setNearPop] = useState(null as { combo: number; points: number; label: string; id: number } | null);
   const [subs, setSubs] = useState([] as { id: number; t: string }[]);
   const [dying, setDying] = useState('');
@@ -250,6 +252,19 @@ export function GameView({
     const onBlur = () => input.clear(); addEventListener('blur', onBlur);
 
     const subtitle = (t: string) => { const id = ++subId; setSubs((s: any[]) => [...s.slice(-2), { id, t }]); setTimeout(() => setSubs((s: any[]) => s.filter((x) => x.id !== id)), 1800); };
+    let overseerTimer = 0;
+    const speakOverseer = (trigger: OverseerTrigger) => {
+      const tx = pickOverseerLine(trigger);
+      if (!tx) return;
+      setOverseer(tx);
+      audio.play('overseer');
+      clearTimeout(overseerTimer);
+      overseerTimer = window.setTimeout(() => setOverseer(null), tx.ms);
+    };
+    resetOverseerCooldowns();
+    const enterTimer = window.setTimeout(() => {
+      if (!over) speakOverseer(playMode === 'daily' ? 'daily' : playMode === 'endless' ? 'endless' : isHorrorRoom ? 'horror' : 'enter');
+    }, 900);
 
     const handle = () => {
       const S = settingsRef.current;
@@ -265,6 +280,7 @@ export function GameView({
           if (e.sub && S.subtitles) subtitle(e.sub);
         } else if (e.t === 'focus') focus = { x: e.x, y: e.y, until: performance.now() / 1000 + e.ms / 1000 };
         else if (e.t === 'banner') showBanner(e.text, e.sub, e.tone, e.ms);
+        else if (e.t === 'overseer') speakOverseer(e.trigger);
         else if (e.t === 'nearmiss') {
           const nid = ++nearId;
           setNearPop({ combo: e.combo, points: e.points, label: e.label, id: nid });
@@ -275,6 +291,7 @@ export function GameView({
           recordMissionProgress({ shards: 1 });
         } else if (e.t === 'died') {
           setDying(e.cause); setTimeout(() => setDying(''), 1100);
+          speakOverseer('death');
           updateSave((d) => { d.stats.totalDeaths++; d.stats.longestSurvival = Math.max(d.stats.longestSurvival, sim.survivalBest); });
           if (playMode === 'endless') {
             over = true; input.clear(); clearTimeout(bannerTimer); setBanner(null);
@@ -383,6 +400,7 @@ export function GameView({
           const nextId = nextLevelId(activeLevel.id);
           const nextLvl = nextId ? getLevel(nextId) : null;
           if (playMode === 'campaign' && (!nextLvl || nextLvl.world !== activeLevel.world)) refillTokens();
+          speakOverseer(beatBest ? 'pb' : 'win');
           setTimeout(() => {
             setDone({ res, newBest, ach, promoted: rpAfter !== rpBefore ? rpAfter : null, coinsEarned, nearMisses: sim.nearMisses, comboScore: sim.comboScore, dailyStreak: streakOut });
             audio.play(ach.length ? 'ui-achieve' : 'ui-unlock');
@@ -438,7 +456,7 @@ export function GameView({
         audio.setTension(sim.tensionLevel);
         if (!introGone && sim.phase !== 'ready') {
           introGone = true; setIntro(false);
-          if (shownMode !== 'classic') { try { if (!localStorage.getItem('panic.tip3d')) { localStorage.setItem('panic.tip3d', '1'); showBanner('LOOK AROUND', 'Drag to look · Shift Dash · C camera · M map', 'info', 3600); } } catch { /* */ } }
+          if (shownMode !== 'classic') { try { if (!localStorage.getItem('panic.tip3d')) { localStorage.setItem('panic.tip3d', '1'); showBanner('LOOK AROUND', 'Drag to look · Shift Dash · F EMP · C camera', 'info', 3600); } } catch { /* */ } }
         }
       }
       if (!pausedRef.current && sim.phase === 'playing') rec.sample(sim.time, { x: sim.player.x, y: sim.player.y, z: sim.player.z, face: sim.player.face });
@@ -462,8 +480,8 @@ export function GameView({
           tension: sim.tensionLevel, panic: sim.panic.active ? sim.panic.remaining : -1,
           clue: sim.clueText ?? '', prompt: sim.prompt ?? '', phase: sim.phase, fakeWin: sim.fakeWin > 0, alarm: sim.alarm,
           rev: sim.rev.t > 0, revWarn: sim.rev.warn > 0, locked: sim.exitLocked,
-          dashCd: sim.player.dashCd, combo: sim.combo, comboScore: sim.comboScore, nearMisses: sim.nearMisses,
-          stalkerState: sim.stalker ? sim.stalker.state : '',
+          dashCd: sim.player.dashCd, empCd: sim.player.empCd, combo: sim.combo, comboScore: sim.comboScore, nearMisses: sim.nearMisses,
+          stalkerState: sim.stalker ? sim.stalker.state : '', stalkerStun: sim.stalker ? sim.stalker.stunT : 0,
         });
       }
     };
@@ -475,7 +493,7 @@ export function GameView({
       wakeLock?.release?.().catch?.(() => {});
       input.detach(); input.onPause = null; input.onRestart = null; input.onCamera = null; input.onMap = null; input.camMode = 'classic';
       wrap.removeEventListener('pointerdown', onDown); removeEventListener('pointermove', onMove); removeEventListener('pointerup', onUp);
-      document.pointerLockElement && document.exitPointerLock?.(); clearTimeout(bannerTimer); clearTimeout(nearTimer); audio.stopBed();
+      document.pointerLockElement && document.exitPointerLock?.(); clearTimeout(bannerTimer); clearTimeout(nearTimer); clearTimeout(overseerTimer); clearTimeout(enterTimer); audio.stopBed();
     };
   }, [roomKey, runKey]);
 
@@ -548,13 +566,32 @@ export function GameView({
         <button className="pauseBtn" aria-label="Pause" title="Pause (Esc / P)" disabled={modalLocked} onClick={() => { audio.play('ui-click'); setPause(true); }}>❚❚</button>
       </div>
       <div className="tension" aria-label={`tension ${tName}`}>{[0, 1, 2, 3, 4].map((i) => <i key={i} className={i <= hud.tension && hud.tension > 0 ? `on l${i}` : ''} />)}</div>
-      {hud.stalkerState === 'chase' && <div className="warnTag stalkerTag">⚠ STALKER HUNTING YOU</div>}
+      {hud.stalkerStun > 0 ? (
+        <div className="warnTag stalkerStunTag">⚡ STALKER EMP STUNNED · {hud.stalkerStun.toFixed(1)}s</div>
+      ) : hud.stalkerState === 'chase' ? (
+        <div className="warnTag stalkerTag">⚠ STALKER HUNTING YOU · F FOR EMP</div>
+      ) : null}
+      {overseer && !modalLocked && !paused && (
+        <div key={overseer.id} className={`overseerCard ${overseer.mood}${touch ? ' touchMode' : ''}`} role="status">
+          <div className="ovHead">
+            <span className="eqBars" aria-hidden="true"><i /><i /><i /><i /></span>
+            <b>{overseer.tag}</b>
+          </div>
+          <p>{overseer.line}</p>
+        </div>
+      )}
       {hud.combo > 0 && <div className="comboHud" role="status"><b>×{hud.combo} ADRENALINE</b><small>+{hud.comboScore} PTS</small></div>}
       {nearPop && <div key={nearPop.id} className="nearPop">⚡ {nearPop.label} <b>+{nearPop.points}</b></div>}
       {!touch && hud.phase === 'playing' && !modalLocked && (
-        <div className={`dashMeter ${hud.dashCd <= 0 ? 'ready' : ''}`} aria-hidden="true">
-          <span>SHIFT · DASH</span>
-          <div><i style={{ width: `${Math.round(Math.max(0, 1 - hud.dashCd / 1.25) * 100)}%` }} /></div>
+        <div className="abilityDock" aria-hidden="true">
+          <div className={`dashMeter ${hud.dashCd <= 0 ? 'ready' : ''}`}>
+            <span>SHIFT · DASH</span>
+            <div><i style={{ width: `${Math.round(Math.max(0, 1 - hud.dashCd / 1.25) * 100)}%` }} /></div>
+          </div>
+          <div className={`dashMeter empMeter ${hud.empCd <= 0 ? 'ready' : ''}`}>
+            <span>F · EMP PULSE</span>
+            <div><i style={{ width: `${Math.round(Math.max(0, 1 - hud.empCd / 10) * 100)}%` }} /></div>
+          </div>
         </div>
       )}
       {S.minimap && !blocked && !done && !endlessOver && <Minimap simRef={simRef} ghostRef={ghostRef} yawRef={yawRef} horror={!!(activeLevel.horror || forceHorror) && S.horrorLevels > 0} accent={world.palette.accent} touch={touch} onToggle={() => input.onMap?.()} />}
@@ -576,7 +613,7 @@ export function GameView({
           <p>{playMode === 'daily' ? dailyDef!.modifierDesc : activeLevel.intro}</p>
           <p className="obj">▸ {activeLevel.objective}</p>
           {(activeLevel.horror || forceHorror) && S.horrorLevels > 0 && <p className="warnH">⚠ HORROR LEVEL — Stalker patrol, darkness, and sudden scares active. Soften horror in Settings → Controls.</p>}
-          {activeLevel.tutorial && <p className="keys">{touch ? 'Left stick: move · Drag right: look · JUMP / DASH / USE · ⌖ recenter · MAP' : 'WASD / Arrows: move · Space: jump · Shift: Dash · Enter/E: interact · C: camera · M: map · Mouse drag / Q·X: look'}</p>}
+          {activeLevel.tutorial && <p className="keys">{touch ? 'Left stick: move · Drag right: look · JUMP / DASH / EMP / USE · ⌖ recenter · MAP' : 'WASD / Arrows: move · Space: jump · Shift: Dash · F: EMP Pulse · Enter/E: interact · C: camera · M: map'}</p>}
           <p className="go">Move to begin — the timer starts when you do.</p>
         </div>)}
       {touch && !paused && !done && !outLives && !blocked && !endlessOver && (
@@ -584,6 +621,7 @@ export function GameView({
           s={S}
           canInteract={!!hud.prompt}
           dashReady={hud.dashCd <= 0}
+          empReady={hud.empCd <= 0}
           canRecenter={S.camera === 'third' || S.camera === 'first' || S.camera === 'visitor'}
           onRecenter={() => { const s = simRef.current; if (s) { input.recenter(s.player.face); audio.play('ui-click'); } }}
           onToggleMap={() => input.onMap?.()}
