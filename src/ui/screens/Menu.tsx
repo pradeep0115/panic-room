@@ -1,16 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
 import { WORLDS, ALL_LEVELS, floorNumber, getLevel } from '../../game/levels';
+import { bossKindForFloor, bossMeta } from '../../game/engine/sim';
 import { dailyChallengeFor } from '../../game/modes/modes';
 import { isUnlocked, isWorldUnlocked, rankInfo, rankPoints, totalCleared } from '../../systems/rankings/rankings';
 import { useSave } from '../../systems/save/save';
-import { SKINS } from '../../systems/achievements/achievements';
+import { ACHIEVEMENTS, SKINS } from '../../systems/achievements/achievements';
 import { SHOP_SKINS, getBeam } from '../../systems/shop/shop';
 import { claimMission, missionsForDate, todayKey } from '../../systems/missions/missions';
+import { REWARDED_AD_TOKENS, STREAK_REWARDS, claimLoginStreak, connectPlayGames, rewardedAdStatus, streakStatus } from '../../systems/play/playServices';
 import { audio } from '../../game/audio/audio';
 import { webglSupported } from '../../game/render/gl/renderer3d';
 import { biomeForFloor } from '../../game/render/gl/biomes';
 import { Btn, Runner, Screen, Stars, TokenBar, fmtTime } from '../components/ui';
 import { MenuScene3D } from '../components/MenuScene3D';
+import { RewardedAdModal } from '../components/RewardedAdModal';
 import { AVATARS } from './Boot';
 
 /** Animated atmospheric backdrop: HiDPI volumetric corridor, wet floor reflections, flickering emergency beacon and drifting dust motes. */
@@ -190,6 +193,13 @@ export function Menu({ nav, play, playDaily, playEndless }: { nav: (s: string) =
 
   const beamCol = getBeam(save.beam).rgb;
   const has3d = webglSupported();
+  const streak = streakStatus(save);
+  const adInfo = rewardedAdStatus(save);
+  const contBoss = bossMeta(bossKindForFloor(contFloor));
+  const [showAd, setShowAd] = useState(false);
+  const [pgsMsg, setPgsMsg] = useState('');
+  const [streakToast, setStreakToast] = useState('');
+  const unlockedAch = Object.keys(save.achievements).length;
 
   return (
     <div className="menu dash">
@@ -229,10 +239,10 @@ export function Menu({ nav, play, playDaily, playEndless }: { nav: (s: string) =
             <b>∞ {save.endlessBestRooms} Rooms <em>{save.dailyStreak > 0 ? `· 🔥 ${save.dailyStreak}d` : '· Daily Ready'}</em></b>
             <span className="dashKpiSub">Best run: {fmtTime(save.stats.longestSurvival || null)} · {save.stats.totalDeaths} deaths</span>
           </div>
-          <div className="dashKpi deploy" style={{ ['--bc' as any]: contBiome.accent }}>
-            <small>NEXT DEPLOYMENT · FLOOR {String(contFloor).padStart(2, '0')}</small>
-            <b>{contBiome.short.toUpperCase()} · {contLvl?.name ?? 'Bio-Lab'}</b>
-            <span className="dashKpiSub">{contLvl?.houses?.length ? `${contLvl.houses.length} Houses · Safe Lockers` : 'Multi-Wing Sector'} · Target {contLvl?.timeTarget ?? 68}s</span>
+          <div className="dashKpi deploy" style={{ ['--bc' as any]: contBoss ? contBoss.color : contBiome.accent }}>
+            <small>{contBoss ? `☠ BOSS FLOOR · FLOOR ${String(contFloor).padStart(2, '0')}` : `NEXT DEPLOYMENT · FLOOR ${String(contFloor).padStart(2, '0')}`}</small>
+            <b>{contBoss ? contBoss.title : `${contBiome.short.toUpperCase()} · ${contLvl?.name ?? 'Bio-Lab'}`}</b>
+            <span className="dashKpiSub">{contBoss ? 'Flip 2 Power Breakers · EMP Ready' : contLvl?.houses?.length ? `${contLvl.houses.length} Houses · Safe Lockers` : 'Multi-Wing Sector'} · Target {contLvl?.timeTarget ?? 68}s</span>
           </div>
         </div>
 
@@ -274,6 +284,61 @@ export function Menu({ nav, play, playDaily, playEndless }: { nav: (s: string) =
               })}
             </div>
 
+            <div className="streakCard">
+              <div className="mHead">
+                <b>🔥 7-DAY LOGIN STREAK {streak.totalStreak > 0 ? `(DAY ${streak.currentDay})` : ''}</b>
+                {streak.canClaim ? (
+                  <button
+                    type="button"
+                    className="dailyBtn"
+                    onClick={() => {
+                      const res = claimLoginStreak();
+                      if (res.ok && res.reward) {
+                        audio.play('streak-claim');
+                        setStreakToast(`Day ${res.day}: ${res.reward.label}`);
+                      }
+                    }}
+                  >
+                    CLAIM DAY {streak.nextDay}
+                  </button>
+                ) : (
+                  <span className="mDone">✓ CLAIMED TODAY</span>
+                )}
+              </div>
+              <div className="streakDays" aria-label="7-day login rewards">
+                {STREAK_REWARDS.map((d) => {
+                  const done = streak.claimedToday ? d.day <= streak.currentDay : d.day < streak.nextDay;
+                  const active = streak.canClaim && d.day === streak.nextDay;
+                  return (
+                    <div key={d.day} className={`sDay ${done ? 'done' : ''} ${active ? 'next' : ''} ${d.bonusSkin ? 'grand' : ''}`} title={d.label}>
+                      <small>D{d.day}</small>
+                      <b>{d.bonusSkin ? '★' : `+${d.tokens}⚡`}</b>
+                    </div>
+                  );
+                })}
+              </div>
+              {streakToast && <small className="good">🎁 {streakToast}</small>}
+              <div className="pgsStrip">
+                <button
+                  type="button"
+                  className={`pgsBtn ${save.pgsLinked ? 'linked' : ''}`}
+                  onClick={async () => {
+                    audio.play('ui-click');
+                    const r = await connectPlayGames();
+                    setPgsMsg(r.label);
+                  }}
+                >
+                  {save.pgsLinked ? `🎮 PLAY GAMES · ${unlockedAch}/${ACHIEVEMENTS.length} ACH` : '🎮 CONNECT PLAY GAMES'}
+                </button>
+                {adInfo.canWatch && (
+                  <button type="button" className="adSupplyBtn" onClick={() => { audio.play('ui-click'); setShowAd(true); }}>
+                    🎬 +{REWARDED_AD_TOKENS} ⚡ FREE
+                  </button>
+                )}
+              </div>
+              {pgsMsg && <small className="muted">{pgsMsg}</small>}
+            </div>
+
             <div className="dashSectors">
               <div className="mHead"><b>SECTOR STATUS ({WORLDS.filter((w) => w.playable && isWorldUnlocked(save, w.id)).length}/{WORLDS.length} UNLOCKED)</b><button type="button" className="homeMiniBtn" onClick={() => nav('worlds')}>ALL WORLDS →</button></div>
               <div className="dashSectorPills">
@@ -307,6 +372,7 @@ export function Menu({ nav, play, playDaily, playEndless }: { nav: (s: string) =
           </nav>
         </div>
       </div>
+      {showAd && <RewardedAdModal onRewarded={() => setShowAd(false)} onClose={() => setShowAd(false)} />}
     </div>
   );
 }

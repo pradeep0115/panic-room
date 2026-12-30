@@ -287,3 +287,29 @@ button{font:inherit;color:inherit}
 @media (max-width:960px){.dashKpis{grid-template-columns:repeat(2,1fr)}.dashMain{grid-template-columns:1fr}.homeFeatureGrid{grid-template-columns:repeat(2,1fr)}.homeBiomeGrid{grid-template-columns:repeat(3,1fr)}.homeTwoCol{grid-template-columns:1fr}}
 @media (max-width:640px){.homeLinks{display:none}.homeKpiStrip{grid-template-columns:repeat(2,1fr)}.homeFeatureGrid,.homeBiomeGrid{grid-template-columns:1fr}.dashSectorPills{grid-template-columns:repeat(2,1fr)}}
 @media (max-height:520px) and (orientation:landscape){.minimap{width:104px;height:72px;top:calc(56px + var(--sa-t))}.hudTop .chip{padding:3px 10px}.dashShell{padding:6px 14px;gap:6px}.dashKpis{grid-template-columns:repeat(4,1fr);gap:6px}.dashKpi{padding:6px 9px}.dashMain{grid-template-columns:1fr 1.15fr;gap:10px}.dashNav{grid-template-columns:repeat(3,1fr)}}
+
+/* Boss Floor HUD + 7-Day Streak + Play Games Services + Rewarded Supply */
+.bossHudBar{position:fixed;top:calc(72px + var(--sa-t));left:50%;transform:translateX(-50%);z-index:22;display:flex;gap:8px;align-items:center;pointer-events:none;flex-wrap:wrap;justify-content:center}
+.bossPill,.fusePill{padding:5px 12px;border-radius:999px;font-size:.7rem;font-weight:900;letter-spacing:.12em;backdrop-filter:blur(10px);box-shadow:0 6px 20px rgba(0,0,0,.48)}
+.bossPill{background:rgba(48,10,18,.88);border:1px solid rgba(255,68,88,.62);color:#ffd2d8}
+.fusePill{background:rgba(42,30,8,.88);border:1px solid rgba(255,190,62,.62);color:#ffe49c}
+.fusePill.done{background:rgba(10,42,30,.88);border-color:rgba(60,255,157,.65);color:#98ffd0}
+.streakCard{background:var(--panel);backdrop-filter:blur(12px);border:1px solid var(--line);border-radius:16px;padding:12px 14px;display:flex;flex-direction:column;gap:8px;box-shadow:inset 0 1px 0 rgba(255,255,255,.06),0 10px 26px rgba(0,0,0,.38)}
+.streakDays{display:grid;grid-template-columns:repeat(7,1fr);gap:5px}
+.sDay{padding:6px 3px;border-radius:9px;background:rgba(10,18,28,.82);border:1px solid rgba(110,155,185,.2);text-align:center;display:flex;flex-direction:column;gap:2px}
+.sDay small{font-size:.56rem;color:var(--mute);font-weight:800;letter-spacing:.08em}
+.sDay b{font-size:.66rem;color:#dce8f5}
+.sDay.done{background:rgba(18,54,44,.65);border-color:rgba(60,255,157,.45)}.sDay.done b{color:#7effc2}
+.sDay.next{background:rgba(56,38,10,.78);border-color:rgba(255,204,72,.78);box-shadow:0 0 14px rgba(255,196,60,.24)}.sDay.next b{color:#ffe48c}
+.sDay.grand{border-color:rgba(255,212,72,.55)}.sDay.grand b{color:#ffd84a}
+.pgsStrip{display:flex;gap:7px;flex-wrap:wrap}
+.pgsBtn,.adSupplyBtn{flex:1;min-width:130px;padding:7px 10px;border-radius:10px;font-size:.68rem;font-weight:800;letter-spacing:.09em;cursor:pointer;border:1px solid rgba(110,165,200,.28);background:rgba(12,24,36,.84);color:#d8eef8}
+.pgsBtn.linked{border-color:rgba(60,255,157,.5);background:rgba(12,42,32,.78);color:#92ffd0}
+.adSupplyBtn{border-color:rgba(255,194,68,.55);background:rgba(48,32,8,.82);color:#ffe49c}
+.pgsBtn:hover,.adSupplyBtn:hover{filter:brightness(1.14)}
+.rewardedModal{max-width:420px}
+.rewardTipCard{padding:12px 14px;border-radius:12px;background:rgba(10,20,32,.84);border:1px solid rgba(79,224,208,.28);text-align:left;display:flex;flex-direction:column;gap:5px}
+.rewardTipCard b{font-size:.68rem;letter-spacing:.16em;color:var(--acc)}
+.rewardTipCard p{font-size:.82rem;line-height:1.45;color:#d6e6f2}
+.rewardBar{width:100%;height:8px;border-radius:999px;background:rgba(255,255,255,.1);overflow:hidden}
+.rewardBar i{display:block;height:100%;background:linear-gradient(90deg,var(--acc),#ffd84a);transition:width .35s ease}

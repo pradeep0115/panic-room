@@ -21,6 +21,8 @@ export type OverseerTrigger =
   | 'hide'
   | 'house'
   | 'stalker_search'
+  | 'boss'
+  | 'fuse'
   | 'floor_up'
   | 'death'
   | 'win'
@@ -190,6 +192,22 @@ const LINES: Record<OverseerTrigger, { mood: OverseerTransmission['mood']; lines
       'CHAOS ANOMALY DETECTED! Facility physics destabilizing!',
       'Reactor surge! Brace for live floor mutation!',
       'Warning: Containment reality glitch in progress!',
+    ],
+  },
+  boss: {
+    mood: 'alert',
+    lines: [
+      'SECTOR BOSS UNLEASHED. Flip the Power Breakers before it catches your scent.',
+      'Apex threat detected on this floor. Restore circuit power to unlock the blast door.',
+      'Milestone sector lockdown active. Two breakers stand between you and the elevator.',
+    ],
+  },
+  fuse: {
+    mood: 'impressed',
+    lines: [
+      'Power breaker engaged! Surge detected — that noise will draw the hunter.',
+      'Circuit online. Flip the remaining breaker and run for the portal.',
+      'Grid power rerouted! Exit blast door protocols responding.',
     ],
   },
   floor_up: {

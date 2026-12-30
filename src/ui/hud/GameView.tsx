@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { audio } from '../../game/audio/audio';
 import { vibrate } from '../../game/audio/haptics';
-import { bestStartYaw, createSim, step, TENSION_NAMES, type Sim } from '../../game/engine/sim';
+import { bestStartYaw, bossKindForFloor, bossMeta, createSim, step, TENSION_NAMES, type Sim } from '../../game/engine/sim';
 import { input } from '../../game/input/input';
 import { WORLDS, floorNumber, getLevel, getWorld, nextLevelId } from '../../game/levels';
 import { getTheme } from '../../game/levels/themes';
@@ -18,11 +18,13 @@ import { SHOP_SKINS, getBeam, getTrail, runCoins } from '../../systems/shop/shop
 import { recordMissionProgress, todayKey } from '../../systems/missions/missions';
 import { pickOverseerLine, resetOverseerCooldowns, type OverseerTransmission, type OverseerTrigger } from '../../systems/overseer/overseer';
 import { submitScore } from '../../systems/online/online';
+import { REWARDED_AD_TOKENS, rewardedAdStatus, syncPlayAchievement, syncPlayScore } from '../../systems/play/playServices';
 import { rankInfo, rankPoints, totalCleared } from '../../systems/rankings/rankings';
 import { emptyRecord, getSave, updateSave, useSave } from '../../systems/save/save';
 import { Btn, Stars, fmtTime } from '../components/ui';
 import { shareRunCard } from '../components/ShareCard';
 import { FloorTransfer, type FloorTransferProps } from '../components/FloorTransfer';
+import { RewardedAdModal } from '../components/RewardedAdModal';
 import { SettingsView } from '../screens/Settings';
 import { TouchControls } from './Touch';
 import { Minimap } from './Minimap';
@@ -37,6 +39,7 @@ interface Hud {
   dashCd: number; empCd: number; combo: number; comboScore: number; nearMisses: number; stalkerState: string; stalkerStun: number;
   overdriveT: number; anomalyLabel: string; anomalyT: number;
   hiding: boolean; currentHouse: string; housesVisited: number; housesTotal: number;
+  bossTitle: string; fusesFlipped: number; fusesTotal: number;
 }
 const H0: Hud = {
   time: 0, deaths: 0, got: 0, total: 0, tension: 0, panic: -1,
@@ -45,6 +48,7 @@ const H0: Hud = {
   dashCd: 0, empCd: 0, combo: 0, comboScore: 0, nearMisses: 0, stalkerState: '', stalkerStun: 0,
   overdriveT: 0, anomalyLabel: '', anomalyT: 0,
   hiding: false, currentHouse: '', housesVisited: 0, housesTotal: 0,
+  bossTitle: '', fusesFlipped: 0, fusesTotal: 0,
 };
 
 interface Done {
@@ -125,6 +129,7 @@ export function GameView({
   const [lives, setLives] = useState(RESPAWNS_PER_TOKEN);
   const [blocked, setBlocked] = useState(false);
   const [outLives, setOutLives] = useState(false);
+  const [showAd, setShowAd] = useState(false);
   const burnRef = useRef(() => {});
 
   const setSettingsOpen = (v: boolean) => { showSettingsRef.current = v; setShowSettings(v); };
@@ -157,7 +162,8 @@ export function GameView({
     const tr = trailRef.current;
     const activeFloorNum = floorNumber(activeLevel.id);
     const activeBiome = biomeForFloor(playMode === 'endless' ? endlessRef.current.room + 1 : activeFloorNum);
-    const enableStalker = !!(activeLevel.horror || activeLevel.panic || forceHorror || (activeFloorNum >= 2 && (activeFloorNum <= 10 || activeFloorNum % 2 === 0)) || (playMode === 'endless' && endlessRef.current.room >= 1));
+    const activeBoss = playMode === 'campaign' ? bossKindForFloor(activeFloorNum) : 'none';
+    const enableStalker = !!(activeBoss !== 'none' || activeLevel.horror || activeLevel.panic || forceHorror || (activeFloorNum >= 2 && (activeFloorNum <= 10 || activeFloorNum % 2 === 0)) || (playMode === 'endless' && endlessRef.current.room >= 1));
     const enableCams = !!(activeLevel.panic || activeLevel.difficulty >= 3 || playMode === 'endless');
     const sim = createSim(activeLevel, {
       speedScale: activeSpeedScale,
@@ -167,6 +173,7 @@ export function GameView({
       enableMines: activeFloorNum >= 2 || playMode !== 'campaign',
       enableWarps: true,
       enableChaos: activeFloorNum >= 2 || playMode !== 'campaign',
+      bossKind: activeBoss,
       trailColor: tr.color,
       trailColor2: tr.color2,
     });
@@ -226,7 +233,7 @@ export function GameView({
     if (playMode === 'campaign') {
       updateSave((d) => { const r = d.levels[activeLevel.id] ?? emptyRecord(); r.attempts++; d.levels[activeLevel.id] = r; });
     }
-    audio.configure(settingsRef.current); audio.startBed('game', worldIdx); input.attach();
+    audio.configure(settingsRef.current); audio.startBed('game', worldIdx); audio.setBiomeAudio(activeBiome.id, activeBiome.rain); input.attach();
     input.onPause = () => {
       if (over || outLivesRef.current || blockedRef.current) return;
       if (showSettingsRef.current) { setSettingsOpen(false); return; }
@@ -289,7 +296,17 @@ export function GameView({
       }
       for (const e of sim.events) {
         if (e.t === 'sfx') {
-          audio.play(e.name);
+          if (e.x !== undefined && e.y !== undefined) {
+            const dx = e.x - sim.player.x, dy = e.y - sim.player.y;
+            const d = Math.hypot(dx, dy);
+            const ang = Math.atan2(dy, dx);
+            const rel = ((ang - yawRef.current + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+            const pan = Math.max(-0.92, Math.min(0.92, Math.sin(rel)));
+            const scale = Math.max(0.14, Math.min(1.15, 1.12 - d / 14));
+            audio.playSpatial(e.name, pan, scale);
+          } else {
+            audio.play(e.name);
+          }
           if (e.haptic) vibrate(e.haptic, S.haptics, S.hapticIntensity);
           if (e.sub && S.subtitles) subtitle(e.sub);
         } else if (e.t === 'focus') focus = { x: e.x, y: e.y, until: performance.now() / 1000 + e.ms / 1000 };
@@ -412,14 +429,15 @@ export function GameView({
             r.fewestDeaths = r.fewestDeaths == null ? res.deaths : Math.min(r.fewestDeaths, res.deaths);
             r.bestShards = Math.max(r.bestShards, res.shards);
             d.levels[activeLevel.id] = r; d.stats.totalClears++; if (activeLevel.panic) d.stats.panicClears++;
+            if (activeBoss !== 'none') d.bossClears++;
             d.stats.longestSurvival = Math.max(d.stats.longestSurvival, sim.survivalBest);
             if (isDaily && d.lastDailyDate !== today) {
               d.dailyStreak = d.lastDailyDate === yesterday ? d.dailyStreak + 1 : 1;
               d.lastDailyDate = today;
             }
             if (isDaily) streakOut = d.dailyStreak;
-            ach = evaluate(d, res, { horrorFull: isHorrorRoom && S.horrorLevels === 2, beatBest, maxCombo: sim.maxCombo, dailyClear: isDaily });
-            ach.forEach((id: string) => { d.achievements[id] = Date.now(); });
+            ach = evaluate(d, res, { horrorFull: isHorrorRoom && S.horrorLevels === 2, beatBest, maxCombo: sim.maxCombo, dailyClear: isDaily, bossFloor: activeBoss !== 'none', floorNum: activeFloorNum });
+            ach.forEach((id: string) => { d.achievements[id] = Date.now(); void syncPlayAchievement(id); });
           });
 
           recordMissionProgress({ clears: 1, nodeath: res.deaths === 0 ? 1 : 0 });
@@ -427,10 +445,14 @@ export function GameView({
           const rpAfterNum = rankPoints(afterSave);
           const rpAfter = rankInfo(rpAfterNum).name;
           const totalStarsNow = Object.values(afterSave.levels).reduce((a, r) => a + (r.bestStars ?? 0), 0);
-          // Submit anonymous bests to Global Leaderboards when online
+          // Submit anonymous bests to Global Leaderboards & Google Play Games Services when linked
           void submitScore({ board: 'overall', score: rpAfterNum, rooms: totalCleared(afterSave), stars: totalStarsNow });
+          void syncPlayScore('overall', rpAfterNum);
           void submitScore({ board: `level:${activeLevel.id}`, score: res.score, bestTime: res.time, stars: res.stars });
-          if (isDaily && dailyDef) void submitScore({ board: `daily:${dailyDef.date}`, score: res.score, bestTime: res.time, stars: res.stars });
+          if (isDaily && dailyDef) {
+            void submitScore({ board: `daily:${dailyDef.date}`, score: res.score, bestTime: res.time, stars: res.stars });
+            void syncPlayScore('daily', res.score);
+          }
 
           const nextId = nextLevelId(activeLevel.id);
           const nextLvl = nextId ? getLevel(nextId) : null;
@@ -489,6 +511,7 @@ export function GameView({
         step(sim, input.read(dt), simDt);
         handle();
         audio.setTension(sim.tensionLevel);
+        audio.setHidingAudio(sim.player.hiding);
         if (!introGone && sim.phase !== 'ready') {
           introGone = true; setIntro(false);
           if (shownMode !== 'classic') { try { if (!localStorage.getItem('panic.tip3d')) { localStorage.setItem('panic.tip3d', '1'); showBanner('LOOK AROUND', 'Drag to look · Shift Dash · F EMP · C camera', 'info', 3600); } } catch { /* */ } }
@@ -519,6 +542,7 @@ export function GameView({
           stalkerState: sim.stalker ? sim.stalker.state : '', stalkerStun: sim.stalker ? sim.stalker.stunT : 0,
           overdriveT: sim.overdriveT, anomalyLabel: sim.anomaly.label, anomalyT: sim.anomaly.t,
           hiding: sim.player.hiding, currentHouse: sim.currentHouse, housesVisited: sim.housesVisited, housesTotal: sim.houses.length,
+          bossTitle: bossMeta(sim.bossKind)?.title ?? '', fusesFlipped: sim.fusesFlipped, fusesTotal: sim.fuses.length,
         });
       }
     };
@@ -617,6 +641,16 @@ export function GameView({
       ) : hud.stalkerState === 'search' ? (
         <div className="warnTag stalkerSearchTag">⚠ STALKER SEARCHING AREA · STAY QUIET OR HIDE (E)</div>
       ) : null}
+      {hud.bossTitle && hud.phase === 'playing' && !modalLocked && (
+        <div className="bossHudBar" role="status">
+          <span className="bossPill">☠ BOSS · {hud.bossTitle}</span>
+          {hud.fusesTotal > 0 && (
+            <span className={`fusePill ${hud.fusesFlipped >= hud.fusesTotal ? 'done' : ''}`}>
+              ⚡ BREAKERS {hud.fusesFlipped}/{hud.fusesTotal}{hud.fusesFlipped >= hud.fusesTotal ? ' · POWER ON' : ''}
+            </span>
+          )}
+        </div>
+      )}
       {hud.housesTotal > 0 && hud.phase === 'playing' && !modalLocked && (
         <div className="houseBadge" role="status">
           <b>{hud.currentHouse || 'MAIN COURTYARD'}</b>
@@ -704,6 +738,7 @@ export function GameView({
           <div className="bigTok">⚡ {wal.tokens}/{MAX_TOKENS}</div>
           <p className="muted">Next token in <b>{fmtMs(wal.msToNext)}</b> · full in {fmtMs(wal.msToFull)}</p>
           {wal.dailyReady && <Btn kind="primary" onClick={() => { if (claimDailyBonus()) audio.play('ui-unlock'); }}>CLAIM +{DAILY_BONUS_TOKENS} FREE DAILY TOKENS</Btn>}
+          {rewardedAdStatus(save).canWatch && <Btn kind="arcade" onClick={() => setShowAd(true)} sub={`${rewardedAdStatus(save).remaining} left today`}>🎬 FREE +{REWARDED_AD_TOKENS} ⚡ TOKENS (AD)</Btn>}
           <Btn kind={wal.dailyReady ? '' : 'primary'} disabled={wal.tokens < 1} onClick={() => setRunKey((k: number) => k + 1)}>START LEVEL</Btn>
           <Btn kind="ghost" onClick={onExit}>BACK TO LEVELS</Btn>
         </div></div>)}
@@ -714,9 +749,11 @@ export function GameView({
           <div className="bigTok">⚡ {wal.tokens}/{MAX_TOKENS}</div>
           {wal.tokens < 1 && <p className="muted">Next token in <b>{fmtMs(wal.msToNext)}</b></p>}
           {wal.tokens < 1 && wal.dailyReady && <Btn kind="primary" onClick={() => { if (claimDailyBonus()) audio.play('ui-unlock'); }}>CLAIM +{DAILY_BONUS_TOKENS} FREE DAILY TOKENS</Btn>}
+          {wal.tokens < 1 && rewardedAdStatus(save).canWatch && <Btn kind="arcade" onClick={() => setShowAd(true)} sub={`${rewardedAdStatus(save).remaining} left today`}>🎬 FREE +{REWARDED_AD_TOKENS} ⚡ TOKENS (AD)</Btn>}
           <Btn kind="primary" disabled={wal.tokens < 1} onClick={() => burnRef.current()} sub={`+${RESPAWNS_PER_TOKEN} respawns`}>BURN 1 TOKEN</Btn>
           <Btn kind="ghost" onClick={onExit}>GIVE UP</Btn>
         </div></div>)}
+      {showAd && <RewardedAdModal onRewarded={() => setShowAd(false)} onClose={() => setShowAd(false)} />}
       {paused && showSettings && <div className="overlay solid"><SettingsView inGame back={() => setSettingsOpen(false)} /></div>}
       {endlessOver && (
         <div className="overlay" role="dialog" aria-label="Endless game over"><div className="panel stack center">
@@ -762,7 +799,9 @@ export function GameView({
                 const nw = getWorld(nxtLvl.world);
                 const nb = biomeForFloor(nxtFloor);
                 const tgs = [nb.name.toUpperCase(), 'BIG MULTI-HOUSE MAP', 'SAFE LOCKERS (E)'];
-                if (nxtFloor >= 2) tgs.push('CYBER-STALKER HUNT', 'HIDDEN WARP TRAPS', 'BLOOD MOON CHAOS');
+                const nxtBoss = bossMeta(bossKindForFloor(nxtFloor));
+                if (nxtBoss) tgs.unshift(`☠ BOSS: ${nxtBoss.title}`, 'FLIP 2 POWER BREAKERS');
+                else if (nxtFloor >= 2) tgs.push('CYBER-STALKER HUNT', 'HIDDEN WARP TRAPS', 'BLOOD MOON CHAOS');
                 setDone(null);
                 setFloorLift({
                   fromFloor: activeFloor,

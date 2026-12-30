@@ -85,6 +85,16 @@ export interface SaveData {
   endlessBestScore: number;
   /** optional anonymous 8-char cloud sync recovery code */
   syncCode: string;
+  /** 7-day consecutive Play Store login streak */
+  loginStreak: number;
+  lastStreakDate: string;
+  /** optional rewarded-video token refill daily counter */
+  rewardedAdsDate: string;
+  rewardedAdsCount: number;
+  /** Google Play Games Services linked flag */
+  pgsLinked: boolean;
+  /** milestone Sector Boss floors defeated */
+  bossClears: number;
 }
 
 export function defaultSettings(q: Quality = 'medium'): Settings {
@@ -146,6 +156,12 @@ export function freshSave(): SaveData {
     endlessBestRooms: 0,
     endlessBestScore: 0,
     syncCode: '',
+    loginStreak: 0,
+    lastStreakDate: '',
+    rewardedAdsDate: '',
+    rewardedAdsCount: 0,
+    pgsLinked: false,
+    bossClears: 0,
   };
 }
 
@@ -197,6 +213,12 @@ export function normalize(raw: unknown): SaveData {
   out.endlessBestRooms = Math.floor(num(r.endlessBestRooms, 0, 0, 9999));
   out.endlessBestScore = Math.floor(num(r.endlessBestScore, 0, 0, 1e8));
   out.syncCode = typeof r.syncCode === 'string' ? r.syncCode.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12) : '';
+  out.loginStreak = Math.floor(num(r.loginStreak, 0, 0, 365));
+  out.lastStreakDate = typeof r.lastStreakDate === 'string' ? r.lastStreakDate.slice(0, 16) : '';
+  out.rewardedAdsDate = typeof r.rewardedAdsDate === 'string' ? r.rewardedAdsDate.slice(0, 16) : '';
+  out.rewardedAdsCount = Math.floor(num(r.rewardedAdsCount, 0, 0, 50));
+  out.pgsLinked = !!r.pgsLinked;
+  out.bossClears = Math.floor(num(r.bossClears, 0, 0, 9999));
   if (r.achievements && typeof r.achievements === 'object') for (const [k, v] of Object.entries<any>(r.achievements)) if (typeof v === 'number') out.achievements[k] = v;
   if (r.stats && typeof r.stats === 'object') {
     out.stats = {

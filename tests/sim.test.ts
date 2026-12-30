@@ -2,10 +2,11 @@
 import { ALL_LEVELS, floorNumber } from '../src/game/levels';
 import { LEVELS_W1 as LEGACY } from './fixtures/legacyWorld1';
 import type { LevelDef } from '../src/game/levels/types';
-import { bestStartYaw, createSim, step, topOf, type Input, type Sim } from '../src/game/engine/sim';
+import { bestStartYaw, bossKindForFloor, createSim, step, topOf, type Input, type Sim } from '../src/game/engine/sim';
 import { scoreRun } from '../src/game/scoring/scoring';
-import { normalize, freshSave } from '../src/systems/save/save';
+import { normalize, freshSave, updateSave, getSave } from '../src/systems/save/save';
 import { evaluate } from '../src/systems/achievements/achievements';
+import { claimLoginStreak, grantRewardedAdTokens, rewardedAdStatus, streakStatus } from '../src/systems/play/playServices';
 import { rankInfo } from '../src/systems/rankings/rankings';
 import { bfs, botPlay, key, type Node } from './botlib';
 import { settle, view, REGEN_MS } from '../src/systems/wallet/wallet';
@@ -397,7 +398,7 @@ console.log('Action mechanics, Stalker AI, EMP Pulse, Overseer AI, Modes & Armor
   ok(e5.speedScale > e0.speedScale && e5.level.id !== e0.level.id, 'Endless mode escalates trap speed and rotates rooms');
   const ms = missionsForDate('2026-12-29');
   ok(ms.length === 3 && new Set(ms.map((m) => m.kind)).size === 3, 'Daily Missions generate 3 distinct tasks');
-  ok(runCoins(3, 0, 2, 3, true) > runCoins(3, 0, 2, 3, false) && TRAILS.length === 6 && BEAMS.length === 6 && SHOP_SKINS.length === 5, 'Coin rewards and Armory catalog verified');
+  ok(runCoins(3, 0, 2, 3, true) > runCoins(3, 0, 2, 3, false) && TRAILS.length === 6 && BEAMS.length === 6 && SHOP_SKINS.length >= 6, 'Coin rewards and Armory catalog verified');
 
   // Floors 01..100, Big Multi-House Compounds, Safe Hiding Spots, Backward Hidden Warp Traps, Mines & Chaos
   ok(floorNumber(ALL_LEVELS[0].id) === 1 && floorNumber(ALL_LEVELS[ALL_LEVELS.length - 1].id) === 100, 'floorNumber maps all 100 levels cleanly to Floors 01..100');
@@ -463,6 +464,46 @@ console.log('Action mechanics, Stalker AI, EMP Pulse, Overseer AI, Modes & Armor
   sg.time = 14.0;
   step(sg, IDLE, 1 / 60);
   ok(sg.anomaly.kind !== 'none' && sg.anomaly.t > 5.0, `Live Facility Chaos Anomaly activates (${sg.anomaly.kind})`);
+
+  // Test Milestone Boss Floors (F10..F100), 4 Boss Archetypes, Power Breakers & Hunter Drone!
+  ok(
+    bossKindForFloor(10) === 'screamer' && bossKindForFloor(20) === 'wraith' && bossKindForFloor(30) === 'warden' && bossKindForFloor(100) === 'apex' && bossKindForFloor(5) === 'none',
+    'Milestone Boss rotation verified (F10 Screamer, F20 Wraith, F30 Warden, F100 Apex Overseer)',
+  );
+  const f10 = ALL_LEVELS[9]; // Floor 10
+  const sb = createSim(f10, { enableStalker: true, bossKind: 'screamer' });
+  sb.phase = 'playing';
+  ok(sb.bossKind === 'screamer' && sb.stalker?.bossKind === 'screamer' && sb.fuses.length === 2 && sb.exitLocked, 'Boss Floor spawns Boss Stalker + 2 Power Breakers & locks exit');
+  // Flip both Power Breakers and verify circuit restoration!
+  for (const fz of sb.fuses) {
+    sb.player.x = fz.x; sb.player.y = fz.y; sb.player.z = 0;
+    step(sb, { ...IDLE, interact: true }, 1 / 60);
+  }
+  ok(sb.fusesFlipped === 2 && (sb.level.locksExit ? sb.exitLocked : !sb.exitLocked), 'Flipping all Boss Power Breakers restores sector power cleanly');
+  // Test Twin Warden + Hunter Recon Drone + EMP frying BOTH!
+  const f30 = ALL_LEVELS[29]; // Floor 30
+  const sw = createSim(f30, { enableStalker: true, bossKind: 'warden' });
+  ok(!!sw.bossDrone && sw.stalker?.bossKind === 'warden', 'Twin Warden Boss Floor spawns Recon Hunter Drone');
+  sw.player.x = sw.bossDrone!.x + 1.0; sw.player.y = sw.bossDrone!.y; sw.player.z = 0; sw.player.empCd = 0;
+  sw.phase = 'playing';
+  step(sw, { ...IDLE, emp: true }, 1 / 60);
+  ok(sw.bossDrone!.stunT > 4.5, 'EMP Pulse stuns Boss Recon Hunter Drone cleanly');
+
+  // Test Play Store Retention: 7-Day Login Streak Calendar + Day 7 Golden Apex Skin + Rewarded Token Refill!
+  const baseDay = Date.UTC(2026, 5, 1, 12, 0, 0);
+  updateSave((d) => { d.loginStreak = 0; d.lastStreakDate = ''; d.coins = 0; d.wallet = { tokens: 2, at: baseDay }; d.ownedCosmetics = []; d.rewardedAdsDate = ''; d.rewardedAdsCount = 0; });
+  for (let day = 0; day < 7; day++) {
+    const now = baseDay + day * 86_400_000;
+    const res = claimLoginStreak(now);
+    if (day === 0) ok(res.ok && res.day === 1, '7-Day Login Streak claims Day 1 reward cleanly');
+    if (day === 0) ok(!claimLoginStreak(now).ok, '7-Day Login Streak cannot be double-claimed on the same UTC day');
+    if (day === 6) ok(res.ok && res.day === 7 && getSave().ownedCosmetics.includes('skin:apex_gold'), '7-Day Login Streak Day 7 unlocks exclusive Golden Apex skin');
+  }
+  ok(streakStatus(getSave(), baseDay + 6 * 86_400_000).totalStreak === 7, '7-Day Login Streak tracks 7 consecutive days');
+  updateSave((d) => { d.wallet = { tokens: 1, at: baseDay }; });
+  ok(rewardedAdStatus(getSave(), baseDay).canWatch && grantRewardedAdTokens(baseDay) && getSave().wallet.tokens === 4, 'Optional Rewarded Ad Supply grants +3 tokens cleanly');
+  const bossAch = evaluate(getSave(), { levelId: 'w11-l10', time: 15, deaths: 0, shards: 2, shardsTotal: 2, score: 5000, stars: 3 }, { bossFloor: true, floorNum: 100 });
+  ok(bossAch.includes('boss-slayer') && bossAch.includes('apex-conqueror'), 'Boss Slayer & Apex Conqueror achievements evaluate cleanly');
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

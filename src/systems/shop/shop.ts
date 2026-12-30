@@ -52,6 +52,7 @@ export const SHOP_SKINS: ExtraSkinDef[] = [
   { id: 'solar', name: 'Solar Flare', body: '#ff6b35', accent: '#2e1008', cost: 280, hint: '280 ◈' },
   { id: 'obsidian', name: 'Stealth Ops', body: '#3a4659', accent: '#090d14', cost: 360, hint: '360 ◈' },
   { id: 'royal', name: 'Royal Phantom', body: '#d978ff', accent: '#210c30', cost: 480, hint: '480 ◈' },
+  { id: 'apex_gold', name: 'Golden Apex', body: '#ffd84a', accent: '#2b1904', cost: 650, hint: '7-Day Streak or 650 ◈' },
 ];
 
 export const getTrail = (id: string): TrailDef => TRAILS.find((t) => t.id === id) ?? TRAILS[0];

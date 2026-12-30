@@ -14,15 +14,37 @@ export const RAISED_H = 1;
 export type Phase = 'ready' | 'playing' | 'dying' | 'respawning' | 'won';
 export type Tone = 'warn' | 'prank' | 'info' | 'panic';
 
+export type BossKind = 'none' | 'screamer' | 'wraith' | 'warden' | 'apex';
+export interface BossMeta { kind: BossKind; title: string; subtitle: string; color: string }
+
+/** Every 10th floor (F10, F20, ..., F100) unleashes a unique Sector Boss & Power Breaker objective! */
+export function bossKindForFloor(floorNum: number): BossKind {
+  if (floorNum <= 0 || floorNum % 10 !== 0) return 'none';
+  if (floorNum >= 100) return 'apex';
+  const tier = Math.floor(floorNum / 10);
+  return tier % 3 === 1 ? 'screamer' : tier % 3 === 2 ? 'wraith' : 'warden';
+}
+
+export function bossMeta(kind: BossKind): BossMeta | null {
+  switch (kind) {
+    case 'screamer': return { kind, title: 'BLIND SCREAMER', subtitle: 'Blind at range — hunts sprinting & dash noise! Flip 2 Power Breakers to unlock exit.', color: '#ffb84a' };
+    case 'wraith': return { kind, title: 'PHANTOM WRAITH', subtitle: 'Phase-blinks through shadow rifts with violet telegraphs! Flip 2 Power Breakers.', color: '#c468ff' };
+    case 'warden': return { kind, title: 'TWIN WARDEN + DRONE', subtitle: 'Armored Stalker paired with a Recon Hunter Drone — EMP fries both! Flip 2 Breakers.', color: '#ff4252' };
+    case 'apex': return { kind, title: 'THE APEX OVERSEER', subtitle: 'Floor 100 Sovereign — Sonar, Phase-Blink & Hunter Drone active! Flip 2 Breakers.', color: '#ffd84a' };
+    default: return null;
+  }
+}
+
 export type SimEvent =
-  | { t: 'sfx'; name: string; sub?: string; haptic?: number | number[] }
+  | { t: 'sfx'; name: string; sub?: string; haptic?: number | number[]; x?: number; y?: number }
   | { t: 'focus'; x: number; y: number; ms: number }
   | { t: 'banner'; text: string; sub?: string; ms: number; tone: Tone }
   | { t: 'nearmiss'; combo: number; points: number; label: string }
   | { t: 'emp'; hits: number; stalkerHit: boolean }
   | { t: 'scare'; kind: 'warp' | 'stalker' }
   | { t: 'house'; name: string; visited: number; total: number }
-  | { t: 'overseer'; trigger: 'fake' | 'reverse' | 'panic' | 'camera' | 'stalker' | 'emp' | 'emp_stalker' | 'nearmiss' | 'mine' | 'warp' | 'overdrive' | 'anomaly' | 'hide' | 'house' | 'stalker_search' }
+  | { t: 'fuse'; flipped: number; total: number }
+  | { t: 'overseer'; trigger: 'fake' | 'reverse' | 'panic' | 'camera' | 'stalker' | 'emp' | 'emp_stalker' | 'nearmiss' | 'mine' | 'warp' | 'overdrive' | 'anomaly' | 'hide' | 'house' | 'stalker_search' | 'boss' | 'fuse' }
   | { t: 'died'; cause: string }
   | { t: 'won' }
   | { t: 'collect' }
@@ -49,6 +71,7 @@ export interface SimOpts {
   enableMines?: boolean;
   enableWarps?: boolean;
   enableChaos?: boolean;
+  bossKind?: BossKind;
   trailColor?: string;
   trailColor2?: string;
 }
@@ -59,13 +82,23 @@ export interface WarpPadRT { x: number; y: number; toX: number; toY: number; col
 export interface MineRT { x: number; y: number; state: 'idle' | 'armed' | 'blown'; t: number; beepIdx: number }
 export interface SafeSpotRT { id: number; x: number; y: number; yaw: number; occupied: boolean; houseName?: string }
 export interface HouseRT { id: string; name: string; x0: number; y0: number; x1: number; y1: number; doorX: number; doorY: number; visited: boolean }
+export interface FuseBoxRT { id: number; x: number; y: number; yaw: number; flipped: boolean; holdT: number; label: string }
+export interface BossDroneRT {
+  x: number; y: number; yaw: number; anim: number;
+  alert: number; stunT: number;
+  waypoints: { x: number; y: number }[];
+  wpIdx: number; spawnX: number; spawnY: number;
+}
 export type AnomalyKind = 'none' | 'lowgrav' | 'hyperspeed' | 'blackout' | 'glitch' | 'bloodmoon' | 'phantom';
 
 export interface StalkerRT {
   x: number; y: number; yaw: number;
   state: 'patrol' | 'alert' | 'chase' | 'search';
+  bossKind: BossKind;
   alertT: number; lostT: number; stunT: number; anim: number; stepDist: number;
   searchX: number; searchY: number; searchT: number; stuckT: number; bangCd: number;
+  sonarCd: number; sonarT: number;
+  phaseCd: number; phaseT: number; phaseX: number; phaseY: number;
   waypoints: { x: number; y: number }[];
   wpIdx: number;
   spawnX: number; spawnY: number;
@@ -151,6 +184,13 @@ export interface Sim {
   plates: PlateRT[];
   fakes: FakeRT[];
   stalker: StalkerRT | null;
+  bossKind: BossKind;
+  bossAnnounced: boolean;
+  bossDrone: BossDroneRT | null;
+  fuses: FuseBoxRT[];
+  fusesFlipped: number;
+  ambientPipeCd: number;
+  breathCd: number;
   cams: SecCamRT[];
   jumpPads: JumpPadRT[];
   boosts: BoostPadRT[];
@@ -229,7 +269,15 @@ export function createSim(level: LevelDef, opts?: SimOpts): Sim {
     player: { x: start.x, y: start.y, z: 0, vx: 0, vy: 0, vz: 0, grounded: true, coyote: 0, jumpBuf: 0, jumpHeld: false, face: 0, anim: 0, landT: 0, stepDist: 0, react: 'none', reactT: 0, airT: 0, wallX: false, wallY: false, dashT: 0, dashCd: 0, dashX: 1, dashY: 0, dashesUsed: 0, empCd: 0, empUsed: 0, afterimageCd: 0, boostT: 0, boostX: 1, boostY: 0, warpCd: 0, hiding: false, hideSpotId: -1, hideT: 0, hideExitX: start.x, hideExitY: start.y, hideGraceT: 0 },
     phase: 'ready', phaseT: 0, clock: 0, trapTime: 0, time: 0, deaths: 0, lastCause: '', survivalBest: 0,
     lasers: [], blades: [], plates: [], fakes,
-    stalker: null, cams: [],
+    stalker: null,
+    bossKind: opts?.bossKind ?? 'none',
+    bossAnnounced: false,
+    bossDrone: null,
+    fuses: [],
+    fusesFlipped: 0,
+    ambientPipeCd: 9.5,
+    breathCd: 0,
+    cams: [],
     jumpPads: [], boosts: [], warps: [], mines: [],
     safeSpots: [],
     houses: (level.houses ?? []).map((ho) => ({ ...ho, visited: false })),
@@ -256,15 +304,19 @@ export function createSim(level: LevelDef, opts?: SimOpts): Sim {
     else if (d.kind === 'blade') s.blades.push({ def: d, ang: d.phase ?? 0, jamT: 0 });
     else if (d.kind === 'plate') s.plates.push({ def: d, state: 'idle', t: 0, dropZ: 0 });
   }
-  if (opts?.enableStalker) s.stalker = buildStalker(s);
+  if (opts?.enableStalker || s.bossKind !== 'none') s.stalker = buildStalker(s, s.bossKind);
   if (opts?.enableCams) s.cams = buildSecCams(s);
   if (opts?.enableGadgets || opts?.enableMines || opts?.enableWarps) buildFloorGadgets(s, opts);
   buildSafeSpots(s);
+  if (s.bossKind !== 'none') {
+    buildBossFuses(s);
+    if (s.bossKind === 'warden' || s.bossKind === 'apex') s.bossDrone = buildBossDrone(s);
+  }
   resetAttempt(s, true);
   return s;
 }
 
-function buildStalker(s: Sim): StalkerRT | null {
+function buildStalker(s: Sim, bossKind: BossKind = 'none'): StalkerRT | null {
   const flatWalk = (ix: number, iy: number) => {
     const c = s.cells[iy]?.[ix];
     return !!c && c.kind === 'floor' && c.top === 0 && c.ch !== 'C' && c.ch !== 'R' && c.ch !== 'E' && c.ch !== 'S';
@@ -308,11 +360,104 @@ function buildStalker(s: Sim): StalkerRT | null {
   }
   return {
     x: anchor.x, y: anchor.y, yaw: 0,
-    state: 'patrol', alertT: 0, lostT: 0, stunT: 0, anim: 0, stepDist: 0,
+    state: 'patrol', bossKind, alertT: 0, lostT: 0, stunT: 0, anim: 0, stepDist: 0,
     searchX: anchor.x, searchY: anchor.y, searchT: 0, stuckT: 0, bangCd: 0,
+    sonarCd: 2.6, sonarT: 0,
+    phaseCd: 6.5, phaseT: 0, phaseX: anchor.x, phaseY: anchor.y,
     waypoints, wpIdx: 1 % waypoints.length,
     spawnX: anchor.x, spawnY: anchor.y,
     announced: false,
+  };
+}
+
+/** Places 2 guaranteed-reachable Power Breakers on Boss Floors (never blocking 1-tile bottlenecks). */
+function buildBossFuses(s: Sim) {
+  const sx = Math.floor(s.start.x), sy = Math.floor(s.start.y);
+  const visited = new Set<string>([`${sx},${sy}`]);
+  const distMap = new Map<string, number>([[`${sx},${sy}`, 0]]);
+  const queue: [number, number][] = [[sx, sy]];
+  const walkable = (ix: number, iy: number) => {
+    const c = s.cells[iy]?.[ix];
+    return !!c && c.kind === 'floor';
+  };
+  let head = 0;
+  while (head < queue.length) {
+    const [cx, cy] = queue[head++];
+    const d0 = distMap.get(`${cx},${cy}`) ?? 0;
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nx = cx + dx, ny = cy + dy;
+      const k = `${nx},${ny}`;
+      if (visited.has(k) || !walkable(nx, ny)) continue;
+      visited.add(k);
+      distMap.set(k, d0 + 1);
+      queue.push([nx, ny]);
+    }
+  }
+  const ex0 = s.exits[0];
+  const cands: { x: number; y: number; dStart: number; dExit: number; yaw: number }[] = [];
+  const dirs: [number, number, number][] = [[0, 1, Math.PI / 2], [0, -1, -Math.PI / 2], [1, 0, 0], [-1, 0, Math.PI]];
+  for (const [k, dStart] of distMap) {
+    if (dStart < 5) continue;
+    const [ix, iy] = k.split(',').map(Number);
+    const c = s.cells[iy]?.[ix];
+    if (!c || c.kind !== 'floor' || c.top !== 0 || c.ch !== '#') continue;
+    const cx = ix + 0.5, cy = iy + 0.5;
+    if (dist(cx, cy, s.start.x, s.start.y) < 4.5) continue;
+    if (s.exits.some((e) => dist(cx, cy, e.x, e.y) < 2.2)) continue;
+    if (s.panels.some((a) => dist(cx, cy, a.x, a.y) < 2.0)) continue;
+    if (s.safeSpots.some((sp) => dist(cx, cy, sp.x, sp.y) < 1.8)) continue;
+    let flatOpen = 0;
+    let wallYaw = 0;
+    for (const [dx, dy, yw] of dirs) {
+      const nb = s.cells[iy + dy]?.[ix + dx];
+      if (nb && nb.kind === 'floor' && nb.top === 0 && nb.ch !== 'C' && nb.ch !== 'R') flatOpen++;
+      const back = s.cells[iy - dy]?.[ix - dx];
+      if (back?.kind === 'wall' && nb?.kind === 'floor' && nb.top === 0) wallYaw = yw;
+    }
+    if (flatOpen < 3) continue;
+    const dExit = ex0 ? dist(cx, cy, ex0.x, ex0.y) : dStart;
+    cands.push({ x: cx, y: cy, dStart, dExit, yaw: wallYaw });
+  }
+  if (cands.length === 0) return;
+  cands.sort((a, b) => a.dStart - b.dStart);
+  const labels = ['BREAKER ALPHA', 'BREAKER BETA'];
+  for (const frac of [0.28, 0.64]) {
+    const pick = cands[Math.min(cands.length - 1, Math.floor(cands.length * frac))];
+    if (!pick) continue;
+    if (s.fuses.some((f) => dist(f.x, f.y, pick.x, pick.y) < 4.0)) {
+      const alt = cands.find((cc) => s.fuses.every((f) => dist(f.x, f.y, cc.x, cc.y) >= 4.0));
+      if (alt) s.fuses.push({ id: s.fuses.length + 1, x: alt.x, y: alt.y, yaw: alt.yaw, flipped: false, holdT: 0, label: labels[s.fuses.length] ?? `BREAKER ${s.fuses.length + 1}` });
+    } else {
+      s.fuses.push({ id: s.fuses.length + 1, x: pick.x, y: pick.y, yaw: pick.yaw, flipped: false, holdT: 0, label: labels[s.fuses.length] ?? `BREAKER ${s.fuses.length + 1}` });
+    }
+    if (s.fuses.length >= 2) break;
+  }
+}
+
+/** Spawns a patrolling Recon Hunter Drone on Twin Warden & Floor 100 Apex Boss floors. */
+function buildBossDrone(s: Sim): BossDroneRT | null {
+  const open: { x: number; y: number; d: number }[] = [];
+  for (let y = 2; y < s.h - 2; y++) {
+    for (let x = 2; x < s.w - 2; x++) {
+      const c = s.cells[y][x];
+      if (c.kind !== 'floor' || c.top !== 0 || c.ch !== '#') continue;
+      const d = dist(x + 0.5, y + 0.5, s.start.x, s.start.y);
+      if (d >= 8.5) open.push({ x: x + 0.5, y: y + 0.5, d });
+    }
+  }
+  if (open.length < 4) return null;
+  open.sort((a, b) => a.d - b.d);
+  const fracs = [0.68, 0.48, 0.82, 0.34];
+  const waypoints: { x: number; y: number }[] = [];
+  for (const fr of fracs) {
+    const p = open[Math.floor(open.length * fr)];
+    if (p && waypoints.every((w) => dist(w.x, w.y, p.x, p.y) >= 3.2)) waypoints.push({ x: p.x, y: p.y });
+  }
+  if (waypoints.length < 2) waypoints.push({ x: open[open.length - 1].x, y: open[open.length - 1].y });
+  const a0 = waypoints[0];
+  return {
+    x: a0.x, y: a0.y, yaw: 0, anim: 0, alert: 0, stunT: 0,
+    waypoints, wpIdx: 1 % waypoints.length, spawnX: a0.x, spawnY: a0.y,
   };
 }
 
@@ -547,7 +692,16 @@ export function resetAttempt(s: Sim, first = false) {
     s.stalker.x = s.stalker.spawnX; s.stalker.y = s.stalker.spawnY;
     s.stalker.state = 'patrol'; s.stalker.alertT = 0; s.stalker.lostT = 0; s.stalker.stunT = 0; s.stalker.stepDist = 0; s.stalker.wpIdx = 1 % s.stalker.waypoints.length;
     s.stalker.searchX = s.stalker.spawnX; s.stalker.searchY = s.stalker.spawnY; s.stalker.searchT = 0; s.stalker.stuckT = 0; s.stalker.bangCd = 0;
+    s.stalker.sonarCd = 2.6; s.stalker.sonarT = 0;
+    s.stalker.phaseCd = 6.5; s.stalker.phaseT = 0; s.stalker.phaseX = s.stalker.spawnX; s.stalker.phaseY = s.stalker.spawnY;
   }
+  if (s.bossDrone) {
+    s.bossDrone.x = s.bossDrone.spawnX; s.bossDrone.y = s.bossDrone.spawnY;
+    s.bossDrone.alert = 0; s.bossDrone.stunT = 0; s.bossDrone.wpIdx = 1 % s.bossDrone.waypoints.length;
+  }
+  for (const fz of s.fuses) { fz.flipped = false; fz.holdT = 0; }
+  s.fusesFlipped = 0;
+  s.ambientPipeCd = 9.5; s.breathCd = 0;
   for (const cm of s.cams) { cm.alert = 0; cm.jamT = 0; cm.triggered = false; }
   for (const j of s.jumpPads) j.cd = 0;
   for (const b of s.boosts) b.cd = 0;
@@ -560,7 +714,7 @@ export function resetAttempt(s: Sim, first = false) {
   s.overdriveT = 0;
   s.rev = { warn: 0, t: 0, inside: false, dur: 3 };
   s.panic = { active: false, t: 0, remaining: 0, waves: [], timedOut: false };
-  s.exitLocked = !!s.level.locksExit;
+  s.exitLocked = !!s.level.locksExit || s.fuses.length > 0;
   s.fakeWin = 0; s.tension = 0; s.tensionLevel = 0;
   s.combo = 0; s.comboT = 0; s.nearMissCd = 0; s.slowMo = 0;
   s.trapTime = 0; s.time = 0; s.alarm = false; s.moved = false;
@@ -606,7 +760,7 @@ function blocked(s: Sim, x: number, y: number, z: number): boolean {
 }
 
 const emit = (s: Sim, e: SimEvent) => s.events.push(e);
-const sfx = (s: Sim, name: string, sub?: string, haptic?: number | number[]) => emit(s, { t: 'sfx', name, sub, haptic });
+const sfx = (s: Sim, name: string, sub?: string, haptic?: number | number[], x?: number, y?: number) => emit(s, { t: 'sfx', name, sub, haptic, x, y });
 const banner = (s: Sim, text: string, tone: Tone, ms = 2200, sub?: string) => emit(s, { t: 'banner', text, sub, ms, tone });
 
 export function spawn(s: Sim, n: number, x: number, y: number, z: number, color: string, speed = 2, up = 2, size = 3) {
@@ -757,14 +911,22 @@ function triggerEmp(s: Sim) {
   let hits = 0;
   let stalkerHit = false;
   if (s.stalker && dist(p.x, p.y, s.stalker.x, s.stalker.y) <= maxR + 0.8) {
-    s.stalker.stunT = 4.0;
+    s.stalker.stunT = s.bossKind !== 'none' ? 4.5 : 4.0;
     s.stalker.state = 'patrol';
     s.stalker.alertT = 0;
     s.stalker.lostT = 0;
+    s.stalker.phaseT = 0;
     hits++;
     stalkerHit = true;
-    sfx(s, 'stalker-stun', '[Stalker stunned by EMP]', [35, 25, 45]);
+    sfx(s, 'stalker-stun', '[Stalker stunned by EMP]', [35, 25, 45], s.stalker.x, s.stalker.y);
     spawn(s, 18, s.stalker.x, s.stalker.y, 0.9, '#47e8ff', 3.2, 2.8, 3.0);
+  }
+  if (s.bossDrone && dist(p.x, p.y, s.bossDrone.x, s.bossDrone.y) <= maxR + 1.0) {
+    s.bossDrone.stunT = 5.5;
+    s.bossDrone.alert = 0;
+    hits++;
+    sfx(s, 'stalker-stun', '[Hunter Drone fried by EMP]', [25, 20, 40], s.bossDrone.x, s.bossDrone.y);
+    spawn(s, 14, s.bossDrone.x, s.bossDrone.y, 1.35, '#47e8ff', 2.8, 2.0, 2.6);
   }
   for (const cam of s.cams) {
     if (dist(p.x, p.y, cam.x, cam.y) <= maxR + 0.8) {
@@ -1374,13 +1536,83 @@ function updateStalkerAndCams(s: Sim, dt: number) {
     }
   }
 
-  // Patrolling Horror / Multi-House Stalker Hunter AI (with Search, Noise Hearing & Safe-Locker Reaction!)
+  // Atmospheric spatial horror Foley: distant metal pipe clangs & Safe-Locker trembling breath!
+  if (s.phase === 'playing') {
+    if (s.bossKind !== 'none' && !s.bossAnnounced && s.time > 0.25) {
+      s.bossAnnounced = true;
+      const bm = bossMeta(s.bossKind)!;
+      sfx(s, 'boss-intro', `[BOSS: ${bm.title}]`, [50, 30, 80]);
+      banner(s, `⚠ SECTOR BOSS · ${bm.title}`, 'panic', 3400, bm.subtitle);
+      emit(s, { t: 'overseer', trigger: 'boss' });
+    }
+    s.ambientPipeCd -= dt;
+    if (s.ambientPipeCd <= 0) {
+      s.ambientPipeCd = 11.5 + ((s.clock * 7.3) % 9.5);
+      const ang = (s.clock * 2.7) % (Math.PI * 2);
+      sfx(s, 'pipe-clang', undefined, undefined, p.x + Math.cos(ang) * 7.5, p.y + Math.sin(ang) * 7.5);
+    }
+    if (p.hiding) {
+      s.breathCd -= dt;
+      const stClose = s.stalker && dist(p.x, p.y, s.stalker.x, s.stalker.y) < 7.5;
+      if (s.breathCd <= 0) {
+        s.breathCd = stClose ? 1.55 : 2.9;
+        sfx(s, 'breath');
+      }
+    }
+  }
+
+  // Boss Recon Hunter Drone (Twin Warden & Floor 100 Apex Overseer)
+  const dr = s.bossDrone;
+  if (dr && s.phase === 'playing') {
+    dr.anim += dt;
+    if (dr.stunT > 0) {
+      dr.stunT = Math.max(0, dr.stunT - dt);
+      dr.alert = 0;
+      if (Math.random() < 0.25) spawn(s, 1, dr.x, dr.y, 1.35, '#47e8ff', 1.4, 1.0, 2.0);
+    } else {
+      const wp = dr.waypoints[dr.wpIdx];
+      const dx = wp.x - dr.x, dy = wp.y - dr.y, dd = Math.hypot(dx, dy);
+      if (dd < 0.35) {
+        dr.wpIdx = (dr.wpIdx + 1) % dr.waypoints.length;
+      } else {
+        const want = Math.atan2(dy, dx);
+        const dyaw = ((want - dr.yaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+        dr.yaw += dyaw * Math.min(1, dt * 6);
+        const spd = 2.3 * Math.min(1.25, s.speedScale);
+        const nx = dr.x + (dx / dd) * spd * dt, ny = dr.y + (dy / dd) * spd * dt;
+        if (!blocked(s, nx, ny, 0)) { dr.x = nx; dr.y = ny; } else dr.wpIdx = (dr.wpIdx + 1) % dr.waypoints.length;
+      }
+      const dDr = dist(p.x, p.y, dr.x, dr.y);
+      const toPDr = Math.atan2(p.y - dr.y, p.x - dr.x);
+      const diffDr = Math.abs(((toPDr - dr.yaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI);
+      const seenDr = !p.hiding && p.hideGraceT <= 0 && dDr < 4.5 && diffDr < 0.44 && hasLOS(s, dr.x, dr.y, p.x, p.y);
+      if (seenDr) {
+        dr.alert = Math.min(1, dr.alert + dt * 1.35);
+        if (dr.alert >= 1) {
+          dr.alert = 0.4;
+          sfx(s, 'drone-alert', '[Hunter Drone locked on!]', [30, 20, 50], dr.x, dr.y);
+          alertStalkerNoise(s, p.x, p.y, 18);
+          s.tension = Math.max(s.tension, 3.3);
+        }
+      } else {
+        dr.alert = Math.max(0, dr.alert - dt * 0.75);
+      }
+      if (!p.hiding && p.hideGraceT <= 0 && dDr < 0.46 && p.z < 1.35) {
+        die(s, 'Neutralized by the Hunter Drone.');
+        return;
+      }
+    }
+  }
+
+  // Patrolling Horror / Multi-House Stalker Hunter AI (with Search, Noise Hearing, Boss Archetypes & Safe-Locker Reaction!)
   const st = s.stalker;
   if (!st || s.phase !== 'playing') return;
   st.anim += dt;
   if (st.bangCd > 0) st.bangCd = Math.max(0, st.bangCd - dt);
+  if (st.sonarT > 0) st.sonarT = Math.max(0, st.sonarT - dt);
   if (st.stunT > 0) {
     st.stunT = Math.max(0, st.stunT - dt);
+    st.phaseT = 0;
     if (Math.random() < 0.32) spawn(s, 1, st.x, st.y, 0.75 + Math.random() * 0.5, '#47e8ff', 1.8, 1.4, 2.2);
     return;
   }
@@ -1390,7 +1622,56 @@ function updateStalkerAndCams(s: Sim, dt: number) {
   const canDetect = !p.hiding && p.hideGraceT <= 0;
   const los = canDetect && dP < 8.5 && hasLOS(s, st.x, st.y, p.x, p.y);
   const bloodBoost = s.anomaly.kind === 'bloodmoon' ? 1.24 : 1.0;
-  const spotted = los && ((dP < 6.4 && angDiff < 0.6) || (dP < 4.0 && (pSpd > 3.1 || p.dashT > 0)));
+
+  // Boss Archetype Specials: Blind Screamer Sonar + Phantom Wraith Phase-Blink!
+  if (st.bossKind === 'screamer' || st.bossKind === 'apex') {
+    st.sonarCd -= dt;
+    if (st.sonarCd <= 0) {
+      st.sonarCd = st.bossKind === 'apex' ? 4.2 : 3.4;
+      st.sonarT = 0.85;
+      s.rings.push({ x: st.x, y: st.y, z: 0.14, maxR: 7.2, col: st.bossKind === 'apex' ? '#ffd84a' : '#ffb84a', t: 0, dur: 0.78 });
+      if (dP < 16) sfx(s, 'boss-sonar', '[echolocation sonar]', undefined, st.x, st.y);
+      // If player is actively sprinting or dashing during a sonar sweep, Screamer locks on!
+      if (canDetect && dP < 9.5 && (pSpd > 3.25 || p.dashT > 0)) {
+        st.searchX = p.x; st.searchY = p.y;
+        if (st.state === 'patrol') { st.state = 'search'; st.searchT = 3.2; }
+      }
+    }
+  }
+  if (st.bossKind === 'wraith' || st.bossKind === 'apex') {
+    if (st.phaseT > 0) {
+      st.phaseT -= dt;
+      if (Math.random() < 0.45) {
+        spawn(s, 1, st.phaseX, st.phaseY, 0.7, '#c468ff', 1.2, 1.8, 2.5);
+        spawn(s, 1, st.x, st.y, 0.7, '#c468ff', 1.2, 1.8, 2.2);
+      }
+      if (st.phaseT <= 0) {
+        st.x = st.phaseX; st.y = st.phaseY;
+        s.rings.push({ x: st.x, y: st.y, z: 0.12, maxR: 2.8, col: '#c468ff', t: 0, dur: 0.45 });
+        spawn(s, 14, st.x, st.y, 0.8, '#c468ff', 2.8, 2.2, 2.8);
+      }
+      return;
+    } else if (st.state !== 'chase') {
+      st.phaseCd -= dt;
+      if (st.phaseCd <= 0) {
+        st.phaseCd = st.bossKind === 'apex' ? 8.6 : 7.5;
+        // Pick a safe patrol waypoint >= 5.0 tiles from the player (never cheap-blinks onto player!)
+        const safeWps = st.waypoints.filter((w) => dist(w.x, w.y, p.x, p.y) >= 5.0 && dist(w.x, w.y, st.x, st.y) >= 3.0);
+        if (safeWps.length > 0) {
+          const tgt = safeWps[Math.floor(s.clock * 3) % safeWps.length];
+          st.phaseX = tgt.x; st.phaseY = tgt.y; st.phaseT = 1.15;
+          s.rings.push({ x: tgt.x, y: tgt.y, z: 0.1, maxR: 2.2, col: '#c468ff', t: 0, dur: 1.1 });
+          if (dP < 16) sfx(s, 'boss-phase', '[phase rift opening]', undefined, tgt.x, tgt.y);
+          return;
+        }
+      }
+    }
+  }
+
+  const isScreamer = st.bossKind === 'screamer';
+  const spotted = isScreamer
+    ? (canDetect && ((los && dP < 2.3) || (dP < 7.8 && (pSpd > 3.35 || p.dashT > 0) && hasLOS(s, st.x, st.y, p.x, p.y))))
+    : (los && ((dP < 6.4 && angDiff < 0.6) || (dP < 4.0 && (pSpd > 3.1 || p.dashT > 0))));
   const prevSx = st.x, prevSy = st.y;
 
   const moveToward = (tx: number, ty: number, spd: number): boolean => {
@@ -1481,13 +1762,13 @@ function updateStalkerAndCams(s: Sim, dt: number) {
     }
   }
 
-  // Heavy metallic footsteps when the Stalker moves close by
+  // Heavy metallic footsteps when the Stalker moves close by (with 3D spatial stereo coordinates!)
   const stMoved = Math.hypot(st.x - prevSx, st.y - prevSy);
-  if (stMoved > 0.001 && dP < 11.5) {
+  if (stMoved > 0.001 && dP < 13.5) {
     st.stepDist += stMoved;
     if (st.stepDist > 1.35) {
       st.stepDist = 0;
-      sfx(s, 'stalker-step');
+      sfx(s, 'stalker-step', undefined, undefined, st.x, st.y);
     }
   }
 
@@ -1501,7 +1782,7 @@ function updateStalkerAndCams(s: Sim, dt: number) {
   }
 }
 
-function updateInteractions(s: Sim, inp: Input, _dt: number) {
+function updateInteractions(s: Sim, inp: Input, dt: number) {
   const p = s.player;
   // House discovery & live room location tracker ("search every house for the exit")
   let inHouse = '';
@@ -1541,14 +1822,59 @@ function updateInteractions(s: Sim, inp: Input, _dt: number) {
   // clue signs
   s.clueText = null;
   for (const c of s.clues) if (dist(p.x, p.y, c.x, c.y) < 1.7) { s.clueText = c.text; break; }
-  // alarm panel & Safe Hiding Lockers
+  // Boss Power Breakers, alarm panel & Safe Hiding Lockers
   s.prompt = null;
   let usedInteract = false;
-  if (s.level.panic && !s.panic.active) {
+  // Power Breakers on Boss Floors (instant flip on E/Enter OR quick 0.22s walk-up auto-flip!)
+  for (const fz of s.fuses) {
+    if (fz.flipped) continue;
+    const dF = dist(p.x, p.y, fz.x, fz.y);
+    if (dF < 1.35) {
+      s.prompt = `⚡ FLIP ${fz.label}  (E / Hold)`;
+      if (dF < 0.98) fz.holdT += dt; else fz.holdT = 0;
+      if (inp.interact || fz.holdT >= 0.22) {
+        fz.flipped = true;
+        s.fusesFlipped++;
+        usedInteract = true;
+        sfx(s, 'fuse-flip', `[${fz.label} online]`, [25, 25, 50], fz.x, fz.y);
+        s.rings.push({ x: fz.x, y: fz.y, z: 0.25, maxR: 3.4, col: '#3cff9d', t: 0, dur: 0.55 });
+        spawn(s, 18, fz.x, fz.y, 0.9, '#ffd84a', 3.4, 2.8, 3.0);
+        alertStalkerNoise(s, fz.x, fz.y, 12.5);
+        emit(s, { t: 'fuse', flipped: s.fusesFlipped, total: s.fuses.length });
+        emit(s, { t: 'overseer', trigger: 'fuse' });
+        if (s.fusesFlipped >= s.fuses.length) {
+          if (!s.level.locksExit || s.panic.active) {
+            s.exitLocked = false;
+            sfx(s, 'restore', '[sector power restored]', [35, 30, 75]);
+            banner(s, '⚡ POWER RESTORED — EXIT UNLOCKED!', 'info', 2600, 'Escape through the glowing portal now!');
+          } else {
+            sfx(s, 'restore', '[breakers online]', [30, 25, 50]);
+            banner(s, '⚡ BREAKERS ONLINE!', 'info', 2400, 'Pull the Lockdown Lever to open the exit!');
+          }
+        } else {
+          banner(s, `⚡ ${fz.label} ENGAGED (${s.fusesFlipped}/${s.fuses.length})`, 'info', 1800, 'Find the remaining Power Breaker!');
+        }
+        break;
+      }
+    } else {
+      fz.holdT = 0;
+    }
+  }
+  const fusesPending = s.fuses.length > 0 && s.fusesFlipped < s.fuses.length;
+  if (!usedInteract && s.level.panic && !s.panic.active) {
     for (const pn of s.panels) {
       if (dist(p.x, p.y, pn.x, pn.y) < 1.15) {
-        s.prompt = 'PULL LEVER  (Enter / E / button)';
-        if (inp.interact) { startPanic(s); usedInteract = true; }
+        if (fusesPending) {
+          s.prompt = `⚡ POWER OFFLINE — FLIP BREAKERS FIRST (${s.fusesFlipped}/${s.fuses.length})`;
+          if (inp.interact) {
+            sfx(s, 'buzz', '[no power]');
+            banner(s, 'POWER OFFLINE', 'warn', 1800, `Flip ${s.fuses.length - s.fusesFlipped} Power Breaker(s) first!`);
+            usedInteract = true;
+          }
+        } else {
+          s.prompt = 'PULL LEVER  (Enter / E / button)';
+          if (inp.interact) { startPanic(s); usedInteract = true; }
+        }
       }
     }
   }
@@ -1578,7 +1904,10 @@ function updateInteractions(s: Sim, inp: Input, _dt: number) {
       }
     }
   } else if (s.exitLocked) {
-    for (const e of s.exits) if (dist(p.x, p.y, e.x, e.y) < 1.2) s.prompt = 'EXIT LOCKED — find the alarm panel';
+    const lockMsg = s.fuses.length > 0 && s.fusesFlipped < s.fuses.length
+      ? `EXIT LOCKED — flip Power Breakers (${s.fusesFlipped}/${s.fuses.length})`
+      : 'EXIT LOCKED — find the alarm panel';
+    for (const e of s.exits) if (dist(p.x, p.y, e.x, e.y) < 1.2) s.prompt = lockMsg;
   }
 }
 

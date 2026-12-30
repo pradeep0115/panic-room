@@ -7,7 +7,7 @@
 // 5. Human timeTarget & Lockdown margin fairness audit!
 import { ALL_LEVELS, floorNumber } from '../src/game/levels';
 import type { LevelDef } from '../src/game/levels/types';
-import { createSim, step, type Input, type Sim, type SimOpts } from '../src/game/engine/sim';
+import { bossKindForFloor, createSim, step, type Input, type Sim, type SimOpts } from '../src/game/engine/sim';
 import { bfs, botPlay, type Node } from './botlib';
 
 function fastCloneSim(s: Sim): Sim {
@@ -25,6 +25,8 @@ function fastCloneSim(s: Sim): Sim {
     fakes: s.fakes.map((f) => ({ ...f })),
     shards: s.shards.map((k) => ({ ...k })),
     stalker: s.stalker ? { ...s.stalker } : null,
+    bossDrone: s.bossDrone ? { ...s.bossDrone } : null,
+    fuses: s.fuses.map((f) => ({ ...f })),
     cams: s.cams.map((c) => ({ ...c })),
     jumpPads: s.jumpPads.map((j) => ({ ...j })),
     boosts: s.boosts.map((b) => ({ ...b })),
@@ -58,12 +60,19 @@ function humanPlay(lvl: LevelDef, opts?: SimOpts, seed = 1, maxSecs = 140, maxDe
   const plan = () => {
     const p = s.player;
     const here: Node = { x: Math.floor(p.x), y: Math.floor(p.y) };
-    const pts: Node[] = s.exitLocked && panel ? [here, panel, exit] : [here, exit];
+    // Visit any unflipped Boss Power Breakers first, then Alarm Panel (if exit still locked by lockdown), then Exit!
+    const unflipped = s.fuses
+      .filter((f) => !f.flipped)
+      .sort((a, b) => Math.hypot(a.x - p.x, a.y - p.y) - Math.hypot(b.x - p.x, b.y - p.y))
+      .map((f) => ({ x: Math.floor(f.x), y: Math.floor(f.y) }));
+    const needPanel = !!panel && !!s.level.locksExit && !s.panic.active;
+    const pts: Node[] = [here, ...unflipped, ...(needPanel ? [panel!] : []), exit];
     wp = []; idx = 0; from = here;
     for (let i = 0; i + 1 < pts.length; i++) {
       const path = bfs(s, pts[i], pts[i + 1]);
       if (!path) return false;
-      path.forEach((q, k) => wp.push({ ...q, interact: i === 0 && s.exitLocked && panel && k === path.length - 1 ? true : undefined }));
+      const isObj = i + 1 < pts.length - 1;
+      path.forEach((q, k) => wp.push({ ...q, interact: isObj && k === path.length - 1 ? true : undefined }));
     }
     return true;
   };
@@ -88,8 +97,11 @@ function humanPlay(lvl: LevelDef, opts?: SimOpts, seed = 1, maxSecs = 140, maxDe
 
     const inp: Input = { mx: 0, my: 0, jump: false, interact: false };
     if (s.phase === 'playing' || s.phase === 'ready') {
-      // Human EMP reaction if Stalker gets close!
-      if (s.stalker && s.stalker.stunT <= 0 && p.empCd <= 0 && Math.hypot(s.stalker.x - p.x, s.stalker.y - p.y) < 3.6) {
+      // Human EMP reaction if Stalker or Boss Hunter Drone gets close!
+      if (p.empCd <= 0 && (
+        (s.stalker && s.stalker.stunT <= 0 && Math.hypot(s.stalker.x - p.x, s.stalker.y - p.y) < 3.8) ||
+        (s.bossDrone && s.bossDrone.stunT <= 0 && Math.hypot(s.bossDrone.x - p.x, s.bossDrone.y - p.y) < 3.6)
+      )) {
         inp.emp = true;
       }
       if (wait > 0) {
@@ -169,7 +181,8 @@ console.log(`=== PANIC ROOM: ALL ${ALL_LEVELS.length} LEVELS HUMAN-CLEARABILITY 
 
 for (const lvl of ALL_LEVELS) {
   const fNum = floorNumber(lvl.id);
-  const enableStalker = !!(lvl.horror || lvl.panic || (fNum >= 2 && (fNum <= 10 || fNum % 2 === 0)));
+  const bossKind = bossKindForFloor(fNum);
+  const enableStalker = !!(bossKind !== 'none' || lvl.horror || lvl.panic || (fNum >= 2 && (fNum <= 10 || fNum % 2 === 0)));
   const enableCams = !!(lvl.panic || lvl.difficulty >= 3);
   const liveOpts: SimOpts = {
     speedScale: 1,
@@ -179,6 +192,7 @@ for (const lvl of ALL_LEVELS) {
     enableMines: fNum >= 2,
     enableWarps: true,
     enableChaos: fNum >= 2,
+    bossKind,
   };
   const liveSim = createSim(lvl, liveOpts);
 
@@ -230,7 +244,7 @@ for (const lvl of ALL_LEVELS) {
 
   pass++;
   console.log(
-    `  PASS F${String(fNum).padStart(2, '0')} ${lvl.id.padEnd(7)} ${lvl.name.padEnd(26)} ${lvl.width}x${lvl.height} | H=${lvl.houses?.length ?? 0} S=${liveSim.safeSpots.length} W=${liveSim.warps.length} St=${enableStalker ? 'Y' : 'N'} | clean=${clean.time.toFixed(1)}s live=${trapRes.time.toFixed(1)}s (${trapRes.deaths}d) tgt=${lvl.timeTarget}s`,
+    `  PASS F${String(fNum).padStart(2, '0')} ${lvl.id.padEnd(7)} ${lvl.name.padEnd(26)} ${lvl.width}x${lvl.height} | H=${lvl.houses?.length ?? 0} S=${liveSim.safeSpots.length} W=${liveSim.warps.length} St=${enableStalker ? 'Y' : 'N'}${bossKind !== 'none' ? ` BOSS=${bossKind.toUpperCase()}` : ''} | clean=${clean.time.toFixed(1)}s live=${trapRes.time.toFixed(1)}s (${trapRes.deaths}d) tgt=${lvl.timeTarget}s`,
   );
 }
 

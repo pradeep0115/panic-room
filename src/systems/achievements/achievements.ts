@@ -21,9 +21,11 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   { id: 'adrenaline', name: 'Adrenaline Rush', desc: 'Reach a 3× Near-Miss combo in a single run.' },
   { id: 'daily-hero', name: 'Daily Challenger', desc: 'Complete a Daily Challenge room.' },
   { id: 'endless-five', name: 'Unstoppable', desc: 'Survive 5 rooms in Endless Survival.' },
+  { id: 'boss-slayer', name: 'Boss Slayer', desc: 'Restore power and survive a Sector Boss Floor (F10–F100).' },
+  { id: 'apex-conqueror', name: 'Apex Conqueror', desc: 'Defeat the Apex Overseer on Floor 100.' },
 ];
 
-export interface EvalContext { horrorFull?: boolean; beatBest?: boolean; maxCombo?: number; dailyClear?: boolean; endlessRooms?: number }
+export interface EvalContext { horrorFull?: boolean; beatBest?: boolean; maxCombo?: number; dailyClear?: boolean; endlessRooms?: number; bossFloor?: boolean; floorNum?: number }
 
 /** Returns ids newly earned by this state change. */
 export function evaluate(save: SaveData, run: RunResult | null, ctx?: EvalContext): string[] {
@@ -43,6 +45,8 @@ export function evaluate(save: SaveData, run: RunResult | null, ctx?: EvalContex
     if (lvl?.horror && ctx?.horrorFull) grant('horror-survivor');
     if ((ctx?.maxCombo ?? 0) >= 3) grant('adrenaline');
     if (ctx?.dailyClear) grant('daily-hero');
+    if (ctx?.bossFloor || (ctx?.floorNum && ctx.floorNum % 10 === 0)) grant('boss-slayer');
+    if (ctx?.floorNum === 100) grant('apex-conqueror');
   }
   if ((ctx?.endlessRooms ?? save.endlessBestRooms) >= 5) grant('endless-five');
   const clearedCount = ALL_LEVELS.filter((l) => save.levels[l.id]?.cleared).length;

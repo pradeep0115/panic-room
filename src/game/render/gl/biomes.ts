@@ -40,7 +40,7 @@ export interface BiomeDef {
 export const BIOMES: Record<BiomeId, BiomeDef> = {
   lab: {
     id: 'lab', name: 'Bio-Containment Lab', short: 'Bio-Lab',
-    outdoor: false, rain: false, floorMat: MAT.floor,
+    outdoor: false, rain: false, floorMat: MAT.ceramic,
     floorA: '#3b4a56', floorB: '#303e4a', wall: '#2a3846', trim: '#14202b', ceil: '#131d27',
     fog: '#071018', accent: '#3ef2c8', lightCol: [0.65, 1.25, 1.15], darkness: 0.78,
   },
@@ -52,7 +52,7 @@ export const BIOMES: Record<BiomeId, BiomeDef> = {
   },
   supermarket: {
     id: 'supermarket', name: '3AM Abandoned Supermarket', short: 'Supermarket',
-    outdoor: false, rain: false, floorMat: MAT.floor,
+    outdoor: false, rain: false, floorMat: MAT.ceramic,
     floorA: '#7a838e', floorB: '#1c222b', wall: '#3a424d', trim: '#8c222b', ceil: '#1a2028',
     fog: '#0b0f16', accent: '#ff5263', lightCol: [1.15, 1.22, 1.15], darkness: 0.82,
   },
@@ -76,7 +76,7 @@ export const BIOMES: Record<BiomeId, BiomeDef> = {
   },
   hospital: {
     id: 'hospital', name: 'Cursed Hospital Ward', short: 'Hospital',
-    outdoor: false, rain: false, floorMat: MAT.floor,
+    outdoor: false, rain: false, floorMat: MAT.ceramic,
     floorA: '#435852', floorB: '#364843', wall: '#3a4c47', trim: '#1b2825', ceil: '#16201d',
     fog: '#060f0d', accent: '#ff384b', lightCol: [0.85, 1.18, 1.02], darkness: 0.62,
   },
@@ -106,7 +106,7 @@ export const BIOMES: Record<BiomeId, BiomeDef> = {
   },
   subway: {
     id: 'subway', name: 'Abandoned Metro Station', short: 'Subway',
-    outdoor: false, rain: false, floorMat: MAT.floor,
+    outdoor: false, rain: false, floorMat: MAT.ceramic,
     floorA: '#3a4047', floorB: '#2f353b', wall: '#454a42', trim: '#d4a626', ceil: '#14171a',
     fog: '#080b0e', accent: '#ffd23f', lightCol: [1.18, 1.08, 0.72], darkness: 0.64,
   },
@@ -219,14 +219,14 @@ export function emitBiomeTall(
         b.cyl(x + 0.5, 2.54, y + 0.5, 0.25, 0.04, 0.14, 6, iron, MAT.metal);
         lights.push({ x: x + 0.5, y: 2.32, z: y + 0.5, r: 6.2, col: [1.55, 1.02, 0.46], mode: 1, kind: 'light' });
       } else {
-        // Tall layered dark-evergreen pine tree
+        // Tall layered dark-evergreen pine tree with organic dappled foliage + gnarled roots
         const trunk = rgb('#3a2518');
-        const leaf1 = mulc(rgb('#163322'), 0.85 + n * 0.3);
-        const leaf2 = mulc(rgb('#1c3f2a'), 0.85 + n * 0.3);
-        b.cyl(x + 0.5, 0, y + 0.5, 0.16, 0.12, 1.15, 8, trunk, MAT.wood);
-        b.cyl(x + 0.5, 0.82, y + 0.5, 0.54, 0.08, 0.86, 8, leaf1, MAT.cloth);
-        b.cyl(x + 0.5, 1.38, y + 0.5, 0.44, 0.06, 0.82, 8, leaf2, MAT.cloth);
-        b.cyl(x + 0.5, 1.92, y + 0.5, 0.32, 0.02, 0.72, 8, leaf1, MAT.cloth);
+        const leaf1 = mulc(rgb('#163824'), 0.85 + n * 0.3);
+        const leaf2 = mulc(rgb('#1f482e'), 0.85 + n * 0.3);
+        b.cyl(x + 0.5, 0, y + 0.5, 0.2, 0.12, 1.18, 8, trunk, MAT.wood);
+        b.cyl(x + 0.5, 0.82, y + 0.5, 0.58, 0.08, 0.88, 9, leaf1, MAT.foliage);
+        b.cyl(x + 0.5, 1.38, y + 0.5, 0.46, 0.06, 0.84, 9, leaf2, MAT.foliage);
+        b.cyl(x + 0.5, 1.92, y + 0.5, 0.34, 0.02, 0.74, 9, leaf1, MAT.foliage);
       }
       return;
     }
@@ -400,10 +400,10 @@ export function emitBiomeBlock(b: Batch, x: number, y: number, n: number, biome:
       return;
     }
     case 'park': {
-      // Mossy Park Stone Block / Bench Pedestal
+      // Mossy Park Stone Block / Bench Pedestal with organic moss canopy
       const stone = mulc(rgb('#4d545c'), 0.88 + n * 0.22);
       b.box(x + 0.05, 0, y + 0.05, 0.9, 0.92, 0.9, stone, MAT.wall);
-      b.box(x + 0.02, 0.9, y + 0.02, 0.96, 0.1, 0.96, rgb('#2a452e'), MAT.cloth);
+      b.box(x + 0.02, 0.9, y + 0.02, 0.96, 0.1, 0.96, rgb('#2a4c30'), MAT.foliage);
       return;
     }
     case 'armory': {
@@ -424,11 +424,14 @@ export function emitBiomeBlock(b: Batch, x: number, y: number, n: number, biome:
       return;
     }
     case 'hospital': {
-      // Steel Hospital Gurney / Medical Cart
+      // Steel Hospital Gurney with white pillow, blood-red medical cross & stainless IV drip pole
       b.box(x + 0.06, 0, y + 0.06, 0.88, 0.82, 0.88, rgb('#6a7c7a'), MAT.metal);
       b.box(x + 0.03, 0.82, y + 0.03, 0.94, 0.18, 0.94, rgb('#cfd8d6'), MAT.cloth);
-      b.box(x + 0.34, 1.0, y + 0.44, 0.32, 0.015, 0.12, rgb('#c22836'), MAT.glow, 0.5);
-      b.box(x + 0.44, 1.0, y + 0.34, 0.12, 0.015, 0.32, rgb('#c22836'), MAT.glow, 0.5);
+      b.box(x + 0.1, 0.98, y + 0.1, 0.32, 0.07, 0.56, rgb('#edf2f0'), MAT.cloth);
+      b.box(x + 0.54, 1.0, y + 0.44, 0.26, 0.015, 0.1, rgb('#c22836'), MAT.glow, 0.65);
+      b.box(x + 0.62, 1.0, y + 0.36, 0.1, 0.015, 0.26, rgb('#c22836'), MAT.glow, 0.65);
+      b.cyl(x + 0.86, 0.95, y + 0.14, 0.022, 0.022, 0.58, 6, rgb('#b6c8c6'), MAT.metal);
+      b.cyl(x + 0.86, 1.38, y + 0.14, 0.055, 0.045, 0.14, 6, rgb('#78f0d4'), MAT.glow, 0.75);
       return;
     }
     case 'arcade': {

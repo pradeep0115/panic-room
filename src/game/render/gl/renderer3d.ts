@@ -10,7 +10,7 @@ import { ortho, perspective, lookAt, mul, Stack } from './mat';
 import { MAIN_VS, MAIN_FS, DEPTH_VS, DEPTH_FS, FX_FS, POST_VS, BLOOM_PRE_FS, BLUR_FS, POST_FS, NPL } from './shaders';
 import { buildStatic, emitCell, CEIL_H, type LightDef, type WorldMesh } from './world3d';
 import type { BiomeDef } from './biomes';
-import { drawHuman, drawStalker, type Sex } from './character';
+import { drawHuman, drawStalker, drawBossDrone, type Sex } from './character';
 import { newCam, updateCamera, type CamMode, type CamState } from './camera';
 
 export interface Focus { x: number; y: number; until: number }
@@ -500,6 +500,31 @@ export class Renderer3D {
       if (near) lights.push({ x: c.x, y: base + 0.85, z: c.y, r: 3.0, col: [1.1, 0.85, 0.28], mode: 0, kind: 'misc' });
     }
 
+    // ---- Boss Floor High-Voltage Power Breakers (sparking industrial circuit box + rotating throw-lever!)
+    for (const fz of sim.fuses) {
+      const base = c0(Math.floor(fz.x), Math.floor(fz.y));
+      const pulse = 0.72 + 0.28 * Math.sin(now * 6 + fz.id);
+      const stF = new Stack();
+      stF.T(fz.x, base, fz.y).RY(Math.PI / 2 - fz.yaw);
+      // Heavy industrial hazard pedestal & steel breaker cabinet
+      stF.push().T(0, 0.42, 0); dyn.boxM(stF.m, 0.44, 0.84, 0.34, rgb('#202833'), MAT.metal); stF.pop();
+      stF.push().T(0, 0.94, 0); dyn.boxM(stF.m, 0.54, 0.54, 0.38, rgb('#2e3844'), MAT.metal); stF.pop();
+      stF.push().T(0, 0.08, 0); dyn.boxM(stF.m, 0.58, 0.14, 0.46, rgb('#d9a828'), MAT.hazard); stF.pop();
+      const lCol = fz.flipped ? rgb('#3cff9d') : rgb('#ffb838');
+      // Glowing status indicator bar + pulsing power coil on top
+      stF.push().T(0, 1.08, 0.20); dyn.boxM(stF.m, 0.36, 0.075, 0.025, lCol, MAT.glow, fz.flipped ? 1.8 : 2.1 * pulse); stF.pop();
+      stF.push().T(0, 1.28, 0); dyn.cylM(stF.m, 0.08, 0.08, 0.18, 8, lCol, MAT.glow, fz.flipped ? 1.4 : 1.9 * pulse); stF.pop();
+      // Physical circuit-breaker throw lever (rotates UP when flipped!)
+      stF.push().T(0.18, 0.94, 0.18).RX(fz.flipped ? -0.78 : 0.72);
+      stF.push().T(0, 0.11, 0); dyn.cylM(stF.m, 0.022, 0.022, 0.22, 6, rgb('#cfd8e2'), MAT.metal); stF.pop();
+      stF.push().T(0, 0.22, 0); dyn.boxM(stF.m, 0.10, 0.045, 0.045, fz.flipped ? rgb('#3cff9d') : rgb('#ff3b4a'), MAT.glow, 1.5); stF.pop();
+      stF.pop();
+      if (!fz.flipped) {
+        fxb.ring(fz.x, base + 0.03, fz.y, 0.52 + 0.08 * pulse, 0.62 + 0.08 * pulse, 18, [1.5, 0.95, 0.22], 1.15);
+      }
+      lights.push({ x: fz.x, y: base + 1.25, z: fz.y, r: fz.flipped ? 3.8 : 5.4, col: fz.flipped ? [0.25, 1.35, 0.75] : [1.65, 1.05, 0.24], mode: fz.flipped ? 0 : 1, kind: 'misc' });
+    }
+
     // ---- alarm panels (industrial control console + lever)
     for (const pn of sim.panels) {
       const on = sim.panic.active; const base = c0(Math.floor(pn.x), Math.floor(pn.y));
@@ -742,23 +767,55 @@ export class Renderer3D {
       const alerting = st.state === 'alert' && !stunned;
       const dSt = Math.hypot(st.x - p.x, st.y - p.y);
       if (!stunned && dSt < 7.0) stalkerProx = Math.max(0, Math.min(1, (7.0 - dSt) / 5.5));
-      drawStalker(dyn, { x: st.x, y: st.y, z: base, yaw: st.yaw, anim: st.anim, state: st.state, stunT: st.stunT, now });
-      shb.shade(st.x, base + 0.015, st.y, 0.44, 0.72);
+      drawStalker(dyn, { x: st.x, y: st.y, z: base, yaw: st.yaw, anim: st.anim, state: st.state, stunT: st.stunT, now, bossKind: st.bossKind, phaseT: st.phaseT });
+      shb.shade(st.x, base + 0.015, st.y, st.bossKind === 'apex' ? 0.58 : 0.44, 0.72);
       const vx = Math.cos(st.yaw), vz = Math.sin(st.yaw);
       const ex = st.x + vx * 0.16, ez = st.y + vz * 0.16;
-      const eyeCol: [number, number, number] = stunned ? [0.35, 1.9, 2.5] : searching ? [2.4, 0.72, 0.16] : [2.4, 0.14, 0.18];
-      fxb.billboard(ex, base + 1.12, ez, chasing ? 0.16 : 0.11, rx, ry, rz, ux, uy, uz, eyeCol, 1.6);
+      const eyeCol: [number, number, number] = stunned
+        ? [0.35, 1.9, 2.5]
+        : st.bossKind === 'wraith'
+          ? [2.1, 0.35, 2.5]
+          : st.bossKind === 'screamer'
+            ? [2.4, 1.15, 0.24]
+            : st.bossKind === 'apex'
+              ? [2.6, 1.75, 0.28]
+              : searching ? [2.4, 0.72, 0.16] : [2.4, 0.14, 0.18];
+      fxb.billboard(ex, base + 1.16, ez, chasing ? 0.18 : 0.12, rx, ry, rz, ux, uy, uz, eyeCol, 1.7);
       if (S.effects >= 1 && !stunned) {
         const bx = ex + vx * (chasing ? 5.6 : searching ? 5.0 : 4.4), bz = ez + vz * (chasing ? 5.6 : searching ? 5.0 : 4.4);
-        fxb.lightCone(ex, base + 1.1, ez, bx, base + 0.14, bz, 0.08, chasing ? 1.48 : 1.15, 14, searching ? [1.75, 0.55, 0.14] : [1.65, 0.14, 0.18], chasing ? 0.15 : 0.095);
+        const coneCol: [number, number, number] = st.bossKind === 'wraith' ? [1.35, 0.26, 1.75] : st.bossKind === 'screamer' ? [1.65, 0.92, 0.22] : searching ? [1.75, 0.55, 0.14] : [1.65, 0.14, 0.18];
+        fxb.lightCone(ex, base + 1.14, ez, bx, base + 0.14, bz, 0.08, chasing ? 1.48 : 1.15, 14, coneCol, chasing ? 0.15 : 0.095);
+      }
+      // Phantom Wraith / Apex phase-blink destination vortex ring!
+      if (st.phaseT > 0) {
+        const pb = c0(Math.floor(st.phaseX), Math.floor(st.phaseY));
+        fxb.ring(st.phaseX, pb + 0.18, st.phaseY, 0.45, 0.85, 20, [1.55, 0.35, 2.25], 1.75);
+        lights.push({ x: st.phaseX, y: pb + 0.9, z: st.phaseY, r: 4.5, col: [1.3, 0.3, 2.0], mode: 0, kind: 'misc' });
       }
       if (stunned) {
         fxb.ring(st.x, base + 0.65 + Math.sin(now * 14) * 0.25, st.y, 0.34, 0.44, 16, [0.35, 1.5, 2.2], 1.5);
       } else if (alerting || chasing || searching) {
-        const alS = new Stack(); alS.T(st.x, base + 1.52 + Math.sin(now * 10) * 0.04, st.y).RY(now * 4);
+        const alS = new Stack(); alS.T(st.x, base + 1.62 + Math.sin(now * 10) * 0.04, st.y).RY(now * 4);
         dyn.crystalM(alS.m, 0.08, 0.14, 0.08, searching ? rgb('#ff9f2e') : rgb('#ff2e44'), MAT.glow, 2.0);
       }
-      lights.push({ x: st.x + vx * 0.5, y: base + 1.15, z: st.y + vz * 0.5, r: stunned ? 4.4 : chasing ? 5.8 : 4.2, col: stunned ? [0.3, 1.4, 2.1] : searching ? [1.5, 0.55, 0.15] : [1.65, 0.16, 0.2], mode: 0, kind: 'misc' });
+      lights.push({ x: st.x + vx * 0.5, y: base + 1.2, z: st.y + vz * 0.5, r: stunned ? 4.4 : chasing ? 5.8 : 4.4, col: stunned ? [0.3, 1.4, 2.1] : st.bossKind === 'wraith' ? [1.25, 0.32, 1.85] : searching ? [1.5, 0.55, 0.15] : [1.65, 0.16, 0.2], mode: 0, kind: 'misc' });
+    }
+
+    // ---- Boss Recon Hunter Drone (Twin Warden & Floor 100 Apex Overseer)
+    if (sim.bossDrone) {
+      const dr = sim.bossDrone;
+      const base = c0(Math.floor(dr.x), Math.floor(dr.y));
+      const dStun = dr.stunT > 0;
+      const dHot = !dStun && dr.alert > 0.25;
+      drawBossDrone(dyn, { x: dr.x, y: dr.y, z: base, yaw: dr.yaw, anim: dr.anim, alert: dr.alert, stunT: dr.stunT, now });
+      shb.shade(dr.x, base + 0.015, dr.y, 0.36, 0.55);
+      if (!dStun && S.effects >= 1) {
+        const dx = dr.x + Math.cos(dr.yaw) * 3.8, dz = dr.y + Math.sin(dr.yaw) * 3.8;
+        fxb.lightCone(dr.x, base + 1.28, dr.y, dx, base + 0.06, dz, 0.06, 1.25, 14, dHot ? [1.75, 0.18, 0.22] : [1.45, 0.85, 0.2], dHot ? 0.15 : 0.09);
+      } else if (dStun) {
+        fxb.ring(dr.x, base + 1.0, dr.y, 0.28, 0.38, 14, [0.35, 1.5, 2.2], 1.4);
+      }
+      lights.push({ x: dr.x, y: base + 1.35, z: dr.y, r: 4.0, col: dStun ? [0.28, 1.4, 2.1] : dHot ? [1.7, 0.2, 0.24] : [1.35, 0.78, 0.22], mode: 0, kind: 'misc' });
     }
     // Rotating red emergency alarm beacon during Lockdown Panic, Camera Alarm, or Stalker Chase
     const redAlert = sim.panic.active || sim.stalker?.state === 'chase' || sim.cams.some((c) => c.alert >= 0.8);

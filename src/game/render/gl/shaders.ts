@@ -176,6 +176,26 @@ void main(){
     col=mix(vec3(0.07,0.08,0.10), col, stripe);
     rough=mix(0.46, 0.34, stripe);
     metal=0.24;
+  } else if (matId==14){ // Organic dappled pine foliage & mossy bark with subtle midnight wind shimmer
+    float leaf=fbm(vPos.xz*6.5 + vec2(vPos.y*3.2, sin(uTime*1.4 + vPos.x)*0.12));
+    float fine=vn(vPos.xz*26.0 + vPos.y*14.0);
+    col*=mix(0.56, 1.24, leaf)*(0.86+0.26*fine);
+    N=normalize(N+vec3((fine-0.5)*0.28, (leaf-0.5)*0.18, (vn(vPos.xz*22.0)-0.5)*0.28));
+    rough=0.84;
+    metal=0.0;
+    ao=0.66+0.34*leaf;
+  } else if (matId==15){ // Glossy clinical ceramic / linoleum tiles with hairline cracks & wet specular reflections
+    vec2 g=fract(vPos.xz*2.0);
+    vec2 dg=min(g, 1.0-g);
+    float seam=smoothstep(0.0, 0.032, min(dg.x, dg.y));
+    float stain=fbm(vPos.xz*1.4+vec2(3.1, 7.7));
+    float crack=smoothstep(0.025, 0.0, abs(fbm(vPos.xz*5.2)-0.5));
+    float gloss=smoothstep(0.42, 0.82, fbm(vPos.xz*0.95));
+    col*=(0.76+0.24*seam)*(0.86+0.20*stain)*(1.0-crack*0.32);
+    N=normalize(N+vec3((vn(vPos.xz*18.0)-0.5)*0.05, 0.0, (vn(vPos.xz*18.0+3.3)-0.5)*0.05));
+    rough=mix(0.24, 0.09, gloss)+crack*0.35;
+    metal=0.08+gloss*0.14;
+    ao=0.72+0.28*seam;
   }
 
   vec3 lit;

@@ -16,6 +16,8 @@ export const MAT = {
   portal: 11,
   hazard: 12,
   beam: 13,
+  foliage: 14,
+  ceramic: 15,
 } as const;
 
 const hex = new Map<string, [number, number, number]>();

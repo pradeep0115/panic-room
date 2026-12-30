@@ -8,14 +8,37 @@ class AudioEngine {
   private ctx: AudioContext | null = null;
   private master!: GainNode;
   private bus!: Record<Bus, GainNode>;
-  private space!: GainNode; // subtle chamber echo bus
+  private space!: GainNode; // chamber echo + convolution reverb bus
+  private lockerLPF: BiquadFilterNode | null = null;
   private noiseBuf: AudioBuffer | null = null;
+  private rainBed: { src: AudioBufferSourceNode; gain: GainNode } | null = null;
   private ambient: { osc: OscillatorNode[]; gain: GainNode; filt: BiquadFilterNode } | null = null;
   private music: { gain: GainNode; pulse: GainNode; pad: GainNode[]; timer: number; step: number } | null = null;
   private s: Pick<Settings, 'master' | 'music' | 'sfx' | 'ambient' | 'mute'> = { master: 0.8, music: 0.6, sfx: 0.9, ambient: 0.7, mute: false };
   private tension = 0;
   private lastStep = 0;
   private theme = 0; // per-world base frequency shift
+  private biome = 'lab';
+  private hiding = false;
+
+  /** Build a lush 1.9s stereo algorithmic dark-concrete / corridor impulse response for real spatial reverb. */
+  private createReverbIR(c: AudioContext): AudioBuffer {
+    const dur = 1.9;
+    const len = Math.floor(c.sampleRate * dur);
+    const buf = c.createBuffer(2, len, c.sampleRate);
+    for (let ch = 0; ch < 2; ch++) {
+      const data = buf.getChannelData(ch);
+      let lp = 0;
+      for (let i = 0; i < len; i++) {
+        const t = i / len;
+        const env = Math.pow(1 - t, 2.75) * (i < 420 ? i / 420 : 1);
+        const white = Math.random() * 2 - 1;
+        lp = lp * 0.68 + white * 0.32;
+        data[i] = lp * env * 0.72;
+      }
+    }
+    return buf;
+  }
 
   /** Must be called from a user gesture (click/touch/key). Safe to call repeatedly. */
   unlock() {
@@ -25,20 +48,34 @@ class AudioEngine {
         if (!AC) return;
         this.ctx = new AC();
         this.master = this.ctx.createGain();
+        this.lockerLPF = this.ctx.createBiquadFilter();
+        this.lockerLPF.type = 'lowpass';
+        this.lockerLPF.frequency.value = 18000;
+        this.lockerLPF.Q.value = 0.7;
+        this.lockerLPF.connect(this.master);
         this.master.connect(this.ctx.destination);
-        // Dark concrete chamber feedback delay bus for rich spatial atmosphere
+        // Dark concrete chamber feedback delay + stereo convolution reverb for rich horror spatial acoustics
         this.space = this.ctx.createGain();
-        this.space.gain.value = 0.24;
+        this.space.gain.value = 0.28;
         const dly = this.ctx.createDelay(0.6); dly.delayTime.value = 0.21;
-        const fb = this.ctx.createGain(); fb.gain.value = 0.34;
+        const fb = this.ctx.createGain(); fb.gain.value = 0.32;
         const df = this.ctx.createBiquadFilter(); df.type = 'lowpass'; df.frequency.value = 1650;
-        this.space.connect(dly); dly.connect(df); df.connect(fb); fb.connect(dly); df.connect(this.master);
+        this.space.connect(dly); dly.connect(df); df.connect(fb); fb.connect(dly); df.connect(this.lockerLPF);
+        try {
+          const conv = this.ctx.createConvolver();
+          conv.buffer = this.createReverbIR(this.ctx);
+          const convG = this.ctx.createGain();
+          convG.gain.value = 0.34;
+          this.space.connect(conv);
+          conv.connect(convG);
+          convG.connect(this.lockerLPF);
+        } catch { /* fallback to delay-only if Convolver unavailable */ }
 
         this.bus = { sfx: this.ctx.createGain(), music: this.ctx.createGain(), ambient: this.ctx.createGain() };
-        (Object.keys(this.bus) as Bus[]).forEach((k) => this.bus[k].connect(this.master));
+        (Object.keys(this.bus) as Bus[]).forEach((k) => this.bus[k].connect(this.lockerLPF!));
         this.bus.sfx.connect(this.space);
         this.bus.music.connect(this.space);
-        const len = this.ctx.sampleRate * 1;
+        const len = this.ctx.sampleRate * 2;
         this.noiseBuf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
         const d = this.noiseBuf.getChannelData(0);
         for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
@@ -48,6 +85,38 @@ class AudioEngine {
     } catch { /* audio is optional */ }
   }
   get ready() { return !!this.ctx && this.ctx.state === 'running'; }
+
+  /** Configure biome-specific footstep Foley + optional continuous rain ambience bed. */
+  setBiomeAudio(biomeId: string, rain = false) {
+    this.biome = biomeId;
+    const c = this.ctx;
+    if (!c || !this.noiseBuf) return;
+    if (rain && !this.rainBed) {
+      const src = c.createBufferSource();
+      src.buffer = this.noiseBuf;
+      src.loop = true;
+      const bp = c.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 1850; bp.Q.value = 0.55;
+      const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 4200;
+      const g = c.createGain(); g.gain.value = 0.0001; g.gain.setTargetAtTime(0.085, c.currentTime, 0.9);
+      src.connect(bp); bp.connect(lp); lp.connect(g); g.connect(this.bus.ambient);
+      src.start();
+      this.rainBed = { src, gain: g };
+    } else if (!rain && this.rainBed) {
+      const rb = this.rainBed;
+      this.rainBed = null;
+      rb.gain.gain.setTargetAtTime(0.0001, c.currentTime, 0.35);
+      setTimeout(() => { try { rb.src.stop(); } catch { /* */ } }, 900);
+    }
+  }
+
+  /** Muffle outside acoustics while hiding inside an armored Safe Locker. */
+  setHidingAudio(hiding: boolean) {
+    if (this.hiding === hiding) return;
+    this.hiding = hiding;
+    if (!this.ctx || !this.lockerLPF) return;
+    const t = this.ctx.currentTime;
+    this.lockerLPF.frequency.setTargetAtTime(hiding ? 680 : 18000, t, 0.14);
+  }
 
   configure(s: Settings) {
     this.s = { master: s.master, music: s.music, sfx: s.sfx, ambient: s.ambient, mute: s.mute };
@@ -66,27 +135,49 @@ class AudioEngine {
   resume() { if (this.ctx && this.ctx.state === 'suspended') void this.ctx.resume(); }
 
   // ---------------------------------------------------------------- primitives
-  private tone(freq: number, dur: number, type: OscillatorType, vol: number, opts: { slide?: number; delay?: number; bus?: Bus } = {}) {
+  private destNode(bus: Bus, pan?: number, gainScale?: number): AudioNode {
+    const c = this.ctx!;
+    let target: AudioNode = this.bus[bus];
+    if (gainScale !== undefined && gainScale !== 1) {
+      const g = c.createGain();
+      g.gain.value = Math.max(0.02, Math.min(2, gainScale));
+      g.connect(target);
+      target = g;
+    }
+    if (pan !== undefined && Math.abs(pan) > 0.02 && typeof c.createStereoPanner === 'function') {
+      const p = c.createStereoPanner();
+      p.pan.value = Math.max(-0.95, Math.min(0.95, pan));
+      p.connect(target);
+      target = p;
+    }
+    return target;
+  }
+  private tone(freq: number, dur: number, type: OscillatorType, vol: number, opts: { slide?: number; delay?: number; bus?: Bus; pan?: number; scale?: number } = {}) {
     const c = this.ctx; if (!c || c.state !== 'running') return;
     const t = c.currentTime + (opts.delay ?? 0);
     const o = c.createOscillator(); const g = c.createGain();
     o.type = type; o.frequency.setValueAtTime(freq, t);
     if (opts.slide) o.frequency.exponentialRampToValueAtTime(Math.max(20, opts.slide), t + dur);
-    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.012); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    o.connect(g); g.connect(this.bus[opts.bus ?? 'sfx']); o.start(t); o.stop(t + dur + 0.05);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(Math.max(0.0005, vol), t + 0.012); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g); g.connect(this.destNode(opts.bus ?? 'sfx', opts.pan, opts.scale)); o.start(t); o.stop(t + dur + 0.05);
   }
-  private noise(dur: number, vol: number, f0: number, f1: number, q = 1, type: BiquadFilterType = 'bandpass', delay = 0) {
+  private noise(dur: number, vol: number, f0: number, f1: number, q = 1, type: BiquadFilterType = 'bandpass', delay = 0, pan?: number, scale?: number) {
     const c = this.ctx; if (!c || c.state !== 'running' || !this.noiseBuf) return;
     const t = c.currentTime + delay;
     const src = c.createBufferSource(); src.buffer = this.noiseBuf; src.loop = true;
     const f = c.createBiquadFilter(); f.type = type; f.Q.value = q;
     f.frequency.setValueAtTime(f0, t); f.frequency.exponentialRampToValueAtTime(Math.max(40, f1), t + dur);
-    const g = c.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    src.connect(f); f.connect(g); g.connect(this.bus.sfx); src.start(t); src.stop(t + dur + 0.05);
+    const g = c.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(Math.max(0.0005, vol), t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    src.connect(f); f.connect(g); g.connect(this.destNode('sfx', pan, scale)); src.start(t); src.stop(t + dur + 0.05);
+  }
+
+  /** Play any SFX with 3D stereo panning (-1 left .. +1 right) and distance gain scaling (0..1.4). */
+  playSpatial(name: string, pan = 0, scale = 1) {
+    this.play(name, pan, scale);
   }
 
   // ---------------------------------------------------------------- named sfx
-  play(name: string) {
+  play(name: string, pan?: number, scale?: number) {
     if (!this.ready) return;
     const now = this.ctx!.currentTime;
     if (name.startsWith('step:')) {
@@ -97,7 +188,24 @@ class AudioEngine {
       else if (surf === 'hollow') { this.tone(175 + Math.random() * 35, 0.08, 'triangle', 0.11, { slide: 110 }); this.noise(0.055, 0.08, 950, 320, 2.2); }
       else if (surf === 'glitch') { this.tone(760 + Math.random() * 520, 0.045, 'square', 0.045, { slide: 280 }); this.noise(0.05, 0.07, 4200, 1400, 3, 'highpass'); }
       else if (surf === 'raised') this.noise(0.07, 0.12, 700, 300, 1.2);
-      else this.noise(0.06, 0.095, 480 + Math.random() * 220, 210, 1.4);
+      else if (this.biome === 'library' || this.biome === 'mansion' || this.biome === 'classroom') {
+        // Hardwood heel thump + occasional eerie floorboard creak!
+        this.tone(135 + Math.random() * 30, 0.065, 'triangle', 0.095, { slide: 75 });
+        this.noise(0.05, 0.07, 680, 260, 1.8);
+        if (Math.random() < 0.18) this.tone(290 + Math.random() * 90, 0.16, 'sawtooth', 0.022, { delay: 0.02, slide: 210 });
+      } else if (this.biome === 'park' || this.biome === 'courtyard') {
+        // Wet gravel crunch + rainwater splash!
+        this.noise(0.075, 0.11, 2200 + Math.random() * 700, 750, 1.3);
+        this.noise(0.05, 0.055, 4800, 2100, 2.2, 'highpass', 0.015);
+      } else if (this.biome === 'hospital' || this.biome === 'supermarket' || this.biome === 'lab' || this.biome === 'subway') {
+        // Crisp echoing linoleum / ceramic tile step
+        this.tone(540 + Math.random() * 140, 0.032, 'triangle', 0.045, { slide: 220 });
+        this.noise(0.045, 0.085, 1650 + Math.random() * 350, 520, 2.1);
+      } else if (this.biome === 'armory' || this.biome === 'storeroom') {
+        // Steel industrial deck plate
+        this.tone(310 + Math.random() * 70, 0.06, 'square', 0.035, { slide: 180 });
+        this.noise(0.06, 0.08, 2400, 1100, 2.6);
+      } else this.noise(0.06, 0.095, 480 + Math.random() * 220, 210, 1.4);
       return;
     }
     switch (name) {
@@ -119,8 +227,53 @@ class AudioEngine {
         this.noise(0.32, 0.18, 3600, 900, 3.2, 'bandpass', 0.08);
         break;
       case 'stalker-step':
-        this.tone(72, 0.11, 'sine', 0.22, { slide: 38 });
-        this.noise(0.08, 0.11, 950, 260, 2.0, 'lowpass');
+        this.tone(70, 0.13, 'sine', 0.28, { slide: 36, pan, scale });
+        this.noise(0.09, 0.14, 980, 240, 2.0, 'lowpass', 0, pan, scale);
+        this.tone(320 + Math.random() * 60, 0.05, 'sawtooth', 0.04, { delay: 0.02, slide: 140, pan, scale });
+        break;
+      case 'breath':
+        // Muffled tense trembling exhale inside a Safe Locker
+        this.noise(0.52, 0.085, 580, 420, 3.8, 'bandpass', 0, pan, scale);
+        this.noise(0.45, 0.055, 1450, 980, 5.2, 'bandpass', 0.05, pan, scale);
+        break;
+      case 'pipe-clang':
+        // Distant hollow industrial metal pipe echo
+        this.tone(612, 0.72, 'triangle', 0.085, { slide: 585, pan, scale });
+        this.tone(1340, 0.55, 'sine', 0.055, { slide: 1290, pan, scale });
+        this.noise(0.18, 0.07, 2600, 900, 4.5, 'bandpass', 0, pan, scale);
+        break;
+      case 'fuse-flip':
+        // Heavy breaker clunk + rising electrical surge chime
+        this.tone(110, 0.14, 'square', 0.22, { slide: 62 });
+        this.noise(0.12, 0.2, 1600, 320, 2.0);
+        this.tone(220, 0.42, 'sawtooth', 0.09, { delay: 0.1, slide: 660 });
+        this.tone(660, 0.28, 'sine', 0.14, { delay: 0.22, slide: 990 });
+        break;
+      case 'boss-intro':
+        // Cinematic horror Braaam horn + tense dissonant swell
+        this.tone(55, 1.35, 'sawtooth', 0.32, { slide: 46 });
+        this.tone(58.5, 1.35, 'sawtooth', 0.26, { slide: 48 });
+        this.tone(110, 1.15, 'triangle', 0.18, { delay: 0.06, slide: 82 });
+        this.noise(0.95, 0.18, 1200, 180, 1.4, 'lowpass');
+        break;
+      case 'boss-sonar':
+        // Blind Screamer echolocation click-burst + eerie resonant sonar sweep
+        for (let i = 0; i < 4; i++) this.noise(0.03, 0.15, 3600 - i * 320, 1600, 5.5, 'bandpass', i * 0.042, pan, scale);
+        this.tone(1480, 0.45, 'sine', 0.13, { delay: 0.12, slide: 940, pan, scale });
+        this.tone(2960, 0.32, 'triangle', 0.06, { delay: 0.14, slide: 1880, pan, scale });
+        break;
+      case 'boss-phase':
+        // Phantom Wraith reality phase-blink shimmer
+        this.tone(280, 0.48, 'sawtooth', 0.14, { slide: 1240, pan, scale });
+        this.tone(1240, 0.36, 'sine', 0.12, { delay: 0.22, slide: 190, pan, scale });
+        this.noise(0.55, 0.18, 4400, 520, 2.2, 'bandpass', 0, pan, scale);
+        break;
+      case 'drone-alert':
+        this.tone(1680, 0.09, 'square', 0.14, { slide: 2120, pan, scale });
+        this.tone(1680, 0.12, 'square', 0.14, { delay: 0.11, slide: 2240, pan, scale });
+        break;
+      case 'streak-claim':
+        [523, 659, 784, 1046, 1318].forEach((f, i) => this.tone(f, 0.28, 'triangle', 0.15, { delay: i * 0.075 }));
         break;
       case 'overseer':
         // Tactical radio squelch + low formant robotic intercom cadence
@@ -321,6 +474,8 @@ class AudioEngine {
   }
   stopBed() {
     const c = this.ctx;
+    this.setHidingAudio(false);
+    this.setBiomeAudio(this.biome, false);
     if (this.music) { clearTimeout(this.music.timer); this.music.gain.gain.setTargetAtTime(0.0001, c!.currentTime, 0.2); this.music = null; }
     if (this.ambient) { const a = this.ambient; a.gain.gain.setTargetAtTime(0.0001, c!.currentTime, 0.2); setTimeout(() => a.osc.forEach((o) => { try { o.stop(); } catch { /* */ } }), 800); this.ambient = null; }
   }

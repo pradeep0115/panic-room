@@ -227,72 +227,171 @@ export function drawHuman(b: Batch, o: HumanPose, seed = 0) {
   S.pop();
 }
 
-/** Towering biomechanical Cyber-Stalker Hunter with hunched predator chassis, glowing ribs & EMP stun pose. */
+/** Towering biomechanical Cyber-Stalker Hunter & 4 Boss Archetype 3D Silhouettes. */
 export function drawStalker(
   b: Batch,
-  o: { x: number; y: number; z: number; yaw: number; anim: number; state: 'patrol' | 'alert' | 'chase' | 'search'; stunT: number; now: number },
+  o: {
+    x: number; y: number; z: number; yaw: number; anim: number;
+    state: 'patrol' | 'alert' | 'chase' | 'search';
+    stunT: number; now: number;
+    bossKind?: 'none' | 'screamer' | 'wraith' | 'warden' | 'apex';
+    phaseT?: number;
+  },
 ) {
+  const bk = o.bossKind ?? 'none';
   const stunned = o.stunT > 0;
+  const phasing = (o.phaseT ?? 0) > 0;
   const chasing = o.state === 'chase' && !stunned;
   const searching = o.state === 'search' && !stunned;
   const spd = stunned ? 0 : chasing ? 1.0 : searching ? 0.72 : o.state === 'alert' ? 0.15 : 0.55;
   const ph = o.anim * (chasing ? 13 : searching ? 10 : 8.5);
   const sw = Math.sin(ph) * 0.72 * spd;
-  const jitter = stunned ? Math.sin(o.now * 55) * 0.045 : 0;
+  const jitter = stunned ? Math.sin(o.now * 55) * 0.045 : phasing ? Math.sin(o.now * 68) * 0.075 : 0;
 
-  const obsidian = rgb('#0b0e14');
-  const armor = rgb('#1b222e');
-  const darkMetal = rgb('#121720');
-  const core: [number, number, number] = stunned ? [0.28, 1.85, 2.4] : chasing ? [2.5, 0.16, 0.22] : searching ? [2.2, 0.55, 0.18] : [1.65, 0.16, 0.22];
+  // Per-archetype chassis palette & glowing core signatures!
+  const obsidian = bk === 'screamer' ? rgb('#8d8678') : bk === 'wraith' ? rgb('#10081c') : bk === 'apex' ? rgb('#141016') : rgb('#0b0e14');
+  const armor = bk === 'screamer' ? rgb('#cfc6b4') : bk === 'wraith' ? rgb('#271242') : bk === 'warden' ? rgb('#2a151a') : bk === 'apex' ? rgb('#362814') : rgb('#1b222e');
+  const darkMetal = bk === 'screamer' ? rgb('#4b453c') : bk === 'wraith' ? rgb('#170b2a') : bk === 'apex' ? rgb('#1c150c') : rgb('#121720');
+  const trimGold = rgb('#ffd452');
+  const core: [number, number, number] = stunned
+    ? [0.28, 1.85, 2.4]
+    : bk === 'screamer'
+      ? (chasing ? [2.6, 0.85, 0.18] : [2.1, 1.35, 0.35])
+      : bk === 'wraith'
+        ? (chasing ? [2.4, 0.32, 2.55] : [1.65, 0.42, 2.35])
+        : bk === 'apex'
+          ? (chasing ? [2.7, 0.25, 0.22] : [2.5, 1.85, 0.32])
+          : chasing ? [2.5, 0.16, 0.22] : searching ? [2.2, 0.55, 0.18] : [1.65, 0.16, 0.22];
+
+  const sc = bk === 'apex' ? 1.24 : bk === 'warden' ? 1.18 : bk === 'screamer' ? 1.12 : 1.0;
+  const hoverZ = bk === 'wraith' ? 0.22 + Math.sin(o.now * 3.4) * 0.09 : 0;
 
   const S = new Stack();
-  S.T(o.x + jitter, o.z + (chasing ? Math.abs(Math.sin(ph)) * 0.05 : 0), o.y);
+  S.T(o.x + jitter, o.z + hoverZ + (chasing ? Math.abs(Math.sin(ph)) * 0.05 : 0), o.y);
   S.RY(Math.PI / 2 - o.yaw);
+  if (sc !== 1) S.S(sc, sc, sc);
 
-  // Towering reverse-jointed predator legs (height ~1.26)
+  // Legs (Phantom Wraith floats with tattered shadow cloak tendrils instead of heavy feet!)
   const hipY = 0.62;
-  for (const side of [-1, 1]) {
-    S.push().T(side * 0.10, hipY, 0).RX(sw * side + (stunned ? side * 0.12 : 0));
-    S.push().T(0, -0.16, 0); b.cylM(S.m, 0.044, 0.062, 0.32, 8, armor, MAT.metal); S.pop();
-    S.T(0, -0.32, 0).RX(-0.42 - Math.max(0, -sw * side) * 0.45);
-    b.ellipsoidM(S.m, 0.048, 0.048, 0.048, 8, 5, obsidian, MAT.metal);
-    S.push().T(0, -0.16, 0); b.cylM(S.m, 0.032, 0.046, 0.32, 8, darkMetal, MAT.metal); S.pop();
-    S.push().T(0, -0.31, 0.045); b.boxM(S.m, 0.085, 0.045, 0.16, armor, MAT.metal); S.pop();
-    S.pop();
+  if (bk === 'wraith') {
+    for (let k = 0; k < 5; k++) {
+      const a = (k / 5) * Math.PI * 2 + o.now * 1.4;
+      S.push().T(Math.cos(a) * 0.12, hipY - 0.26 + Math.sin(o.now * 5 + k) * 0.04, Math.sin(a) * 0.12).RX(Math.sin(o.now * 4 + k) * 0.24);
+      b.cylM(S.m, 0.015, 0.055, 0.52, 6, armor, MAT.cloth);
+      S.pop();
+    }
+  } else {
+    for (const side of [-1, 1]) {
+      S.push().T(side * 0.105, hipY, 0).RX(sw * side + (stunned ? side * 0.12 : 0));
+      S.push().T(0, -0.16, 0); b.cylM(S.m, 0.046, 0.064, 0.32, 8, armor, MAT.metal); S.pop();
+      S.T(0, -0.32, 0).RX(-0.42 - Math.max(0, -sw * side) * 0.45);
+      b.ellipsoidM(S.m, 0.05, 0.05, 0.05, 8, 5, obsidian, MAT.metal);
+      S.push().T(0, -0.16, 0); b.cylM(S.m, 0.034, 0.048, 0.32, 8, darkMetal, MAT.metal); S.pop();
+      S.push().T(0, -0.31, 0.045); b.boxM(S.m, 0.09, 0.046, 0.17, armor, MAT.metal); S.pop();
+      S.pop();
+    }
   }
 
-  // Hunched armored torso + glowing crimson/cyan reactor core + dorsal spine blades
+  // Hunched armored torso + glowing reactor core + boss-specific back rigging
   S.T(0, hipY + 0.04, 0);
   S.RX(stunned ? -0.22 + Math.sin(o.now * 38) * 0.12 : chasing ? 0.34 : 0.18);
   S.push().T(0, 0.21, 0);
   b.cylM(S.m, 0.11, 0.19, 0.42, 10, obsidian, MAT.metal);
-  // Armored rib plates + pulsing reactor slit on chest
-  b.boxM(S.m, 0.28, 0.24, 0.22, armor, MAT.metal);
-  S.push().T(0, 0.02, 0.115); b.boxM(S.m, 0.14, 0.08, 0.025, core, MAT.glow, stunned ? 2.2 : 1.9); S.pop();
+  b.boxM(S.m, bk === 'warden' ? 0.34 : 0.28, 0.24, 0.23, armor, MAT.metal);
+  S.push().T(0, 0.02, 0.12); b.boxM(S.m, 0.15, 0.085, 0.028, core, MAT.glow, stunned ? 2.2 : 2.1); S.pop();
   for (let r = 0; r < 3; r++) {
-    S.push().T(0, -0.08 + r * 0.09, -0.125).RX(-0.45);
-    b.boxM(S.m, 0.055, 0.11, 0.045, armor, MAT.metal);
+    S.push().T(0, -0.08 + r * 0.09, -0.13).RX(-0.45);
+    b.boxM(S.m, 0.055, 0.11, 0.045, bk === 'apex' ? trimGold : armor, MAT.metal);
     S.pop();
+  }
+  // Twin Warden shoulder searchlight turrets OR Apex Sovereign glowing wing fins!
+  if (bk === 'warden' || bk === 'apex') {
+    for (const side of [-1, 1]) {
+      S.push().T(side * 0.24, 0.18, -0.04).RZ(-side * 0.25);
+      b.boxM(S.m, 0.12, 0.18, 0.16, bk === 'apex' ? trimGold : armor, MAT.metal);
+      S.push().T(0, 0.03, 0.09); b.cylM(S.m, 0.045, 0.045, 0.04, 8, core, MAT.glow, 2.2); S.pop();
+      S.pop();
+    }
   }
   S.pop();
 
   // Long clawed cyber-arms with spiked shoulder pauldrons
+  const armLen = bk === 'screamer' ? 0.38 : 0.32;
   for (const side of [-1, 1]) {
-    const reach = stunned ? -0.35 + Math.sin(o.now * 42 + side) * 0.25 : chasing ? -1.15 - sw * side * 0.55 : -0.35 - sw * side * 0.45;
-    S.push().T(side * 0.21, 0.36, 0).RZ(-side * 0.18).RX(reach);
-    b.ellipsoidM(S.m, 0.078, 0.068, 0.078, 8, 5, armor, MAT.metal);
-    S.push().T(0, -0.16, 0); b.cylM(S.m, 0.036, 0.048, 0.32, 8, obsidian, MAT.metal); S.pop();
-    S.T(0, -0.32, 0).RX(chasing ? -0.55 : -0.28);
+    const reach = stunned ? -0.35 + Math.sin(o.now * 42 + side) * 0.25 : chasing ? -1.18 - sw * side * 0.55 : -0.35 - sw * side * 0.45;
+    S.push().T(side * (bk === 'warden' ? 0.25 : 0.21), 0.36, 0).RZ(-side * 0.18).RX(reach);
+    b.ellipsoidM(S.m, 0.082, 0.072, 0.082, 8, 5, armor, MAT.metal);
+    S.push().T(0, -armLen * 0.5, 0); b.cylM(S.m, 0.036, 0.048, armLen, 8, obsidian, MAT.metal); S.pop();
+    S.T(0, -armLen, 0).RX(chasing ? -0.55 : -0.28);
     S.push().T(0, -0.15, 0); b.cylM(S.m, 0.026, 0.036, 0.30, 8, darkMetal, MAT.metal); S.pop();
-    // Glowing forearm blade-claw
-    S.push().T(0, -0.32, 0.03); b.boxM(S.m, 0.028, 0.16, 0.055, core, MAT.glow, 1.4); S.pop();
+    S.push().T(0, -0.33, 0.03); b.boxM(S.m, 0.03, 0.19, 0.058, core, MAT.glow, 1.55); S.pop();
     S.pop();
   }
 
-  // Faceless obsidian predator helm + twin glowing optical visor slit
-  S.T(0, 0.47, 0.06);
+  // Head / Boss Crown silhouette!
+  S.T(0, 0.48, 0.06);
   if (stunned) S.RY(Math.sin(o.now * 32) * 0.45);
-  b.ellipsoidM(S.m, 0.105, 0.125, 0.13, 10, 6, obsidian, MAT.metal);
-  S.push().T(0, 0.01, 0.115); b.boxM(S.m, 0.135, 0.032, 0.028, core, MAT.glow, 2.4); S.pop();
+  if (bk === 'screamer') {
+    // Blind Screamer: pale bone skull + flared acoustic echolocation horn-dish!
+    b.ellipsoidM(S.m, 0.10, 0.12, 0.12, 10, 6, armor, MAT.metal);
+    S.push().T(0, 0.02, 0.10).RX(Math.PI / 2);
+    b.cylM(S.m, 0.04, 0.17, 0.14, 10, darkMetal, MAT.metal);
+    b.cylM(S.m, 0.03, 0.12, 0.04, 10, core, MAT.glow, 2.5);
+    S.pop();
+  } else if (bk === 'wraith') {
+    // Phantom Wraith: horned obsidian mask + 3 glowing violet eyes
+    b.ellipsoidM(S.m, 0.11, 0.14, 0.12, 10, 6, obsidian, MAT.metal);
+    for (const [ex, ey] of [[-0.045, 0.01], [0.045, 0.01], [0, 0.055]]) {
+      S.push().T(ex, ey, 0.115); b.ellipsoidM(S.m, 0.02, 0.018, 0.016, 6, 4, core, MAT.glow, 2.6); S.pop();
+    }
+    for (const side of [-1, 1]) {
+      S.push().T(side * 0.08, 0.13, -0.02).RZ(-side * 0.35);
+      b.cylM(S.m, 0.025, 0.004, 0.18, 6, armor, MAT.metal);
+      S.pop();
+    }
+  } else if (bk === 'apex') {
+    // Floor 100 Apex Overseer: gilded-obsidian crown + spinning sovereign halo!
+    b.ellipsoidM(S.m, 0.115, 0.135, 0.13, 10, 6, obsidian, MAT.metal);
+    S.push().T(0, 0.015, 0.12); b.boxM(S.m, 0.155, 0.038, 0.03, core, MAT.glow, 2.6); S.pop();
+    S.push().T(0, 0.20, -0.02).RY(o.now * 2.6);
+    for (let k = 0; k < 6; k++) {
+      const a = (k / 6) * Math.PI * 2;
+      S.push().T(Math.cos(a) * 0.18, 0, Math.sin(a) * 0.18);
+      b.boxM(S.m, 0.055, 0.024, 0.024, trimGold, MAT.glow, 2.1);
+      S.pop();
+    }
+    S.pop();
+  } else {
+    b.ellipsoidM(S.m, 0.105, 0.125, 0.13, 10, 6, obsidian, MAT.metal);
+    S.push().T(0, 0.01, 0.115); b.boxM(S.m, 0.135, 0.032, 0.028, core, MAT.glow, 2.4); S.pop();
+  }
+  S.pop();
+}
+
+/** Hovering Armored Recon Hunter Drone accompanying Twin Warden & Floor 100 Apex Bosses. */
+export function drawBossDrone(
+  b: Batch,
+  o: { x: number; y: number; z: number; yaw: number; anim: number; alert: number; stunT: number; now: number },
+) {
+  const stunned = o.stunT > 0;
+  const hot = !stunned && o.alert > 0.25;
+  const bob = stunned ? -0.35 + Math.sin(o.now * 45) * 0.03 : Math.sin(o.now * 4.5) * 0.09;
+  const eyeCol: [number, number, number] = stunned ? [0.28, 1.85, 2.4] : hot ? [2.6, 0.18, 0.22] : [2.2, 0.95, 0.22];
+  const S = new Stack();
+  S.T(o.x, o.z + 1.32 + bob, o.y).RY(Math.PI / 2 - o.yaw).RX(stunned ? 0.35 : 0.12);
+  // Central armored saucer body + red optical lens
+  b.ellipsoidM(S.m, 0.24, 0.12, 0.24, 10, 6, rgb('#18202c'), MAT.metal);
+  b.cylM(S.m, 0.28, 0.24, 0.05, 10, rgb('#2a3444'), MAT.metal);
+  S.push().T(0, -0.02, 0.21); b.ellipsoidM(S.m, 0.075, 0.065, 0.05, 8, 5, eyeCol, MAT.glow, 2.4); S.pop();
+  // Twin side rotor booms with spinning blades
+  for (const side of [-1, 1]) {
+    S.push().T(side * 0.30, 0.04, 0);
+    b.boxM(S.m, 0.18, 0.035, 0.04, rgb('#141a24'), MAT.metal);
+    S.push().T(side * 0.08, 0.04, 0).RY(o.now * (stunned ? 2 : 24) * side);
+    b.boxM(S.m, 0.26, 0.012, 0.035, rgb('#6a7b8e'), MAT.metal);
+    b.boxM(S.m, 0.035, 0.012, 0.26, rgb('#6a7b8e'), MAT.metal);
+    S.pop();
+    S.pop();
+  }
   S.pop();
 }

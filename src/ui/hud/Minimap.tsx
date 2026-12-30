@@ -182,6 +182,31 @@ export function Minimap({
         ctx.fill();
       }
 
+      // Boss Power Breakers (pulsing high-voltage signals so players can track sector power!)
+      for (const fz of sim.fuses) {
+        const fx = ox + fz.x * scale, fy = oy + fz.y * scale;
+        ctx.fillStyle = fz.flipped ? '#3cff9d' : '#ffb838';
+        ctx.beginPath();
+        ctx.moveTo(fx, fy - 3.6); ctx.lineTo(fx + 3.2, fy); ctx.lineTo(fx, fy + 3.6); ctx.lineTo(fx - 3.2, fy);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = '#14120a';
+        ctx.lineWidth = 0.9;
+        ctx.stroke();
+      }
+
+      // Boss Recon Hunter Drone
+      if (sim.bossDrone) {
+        const dr = sim.bossDrone;
+        if (Math.hypot(dr.x - p.x, dr.y - p.y) < rad + 6 || dr.alert > 0.2) {
+          const dx = ox + dr.x * scale, dy = oy + dr.y * scale;
+          ctx.fillStyle = dr.stunT > 0 ? 'rgba(71,232,255,0.32)' : 'rgba(255,150,40,0.28)';
+          ctx.beginPath(); ctx.moveTo(dx, dy); ctx.arc(dx, dy, 13, dr.yaw - 0.45, dr.yaw + 0.45); ctx.closePath(); ctx.fill();
+          ctx.fillStyle = dr.stunT > 0 ? '#47e8ff' : '#ff9f2e';
+          ctx.beginPath(); ctx.arc(dx, dy, 2.7, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+
       // Patrolling Stalker hunter (visible on radar when nearby, searching, or chasing!)
       if (sim.stalker) {
         const st = sim.stalker;
