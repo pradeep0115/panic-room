@@ -129,6 +129,43 @@ class AudioEngine {
         this.tone(165, 0.11, 'sawtooth', 0.05, { delay: 0.14, slide: 145 });
         this.noise(0.05, 0.07, 3400, 2100, 4.0, 'bandpass', 0.26);
         break;
+      case 'jumppad':
+        this.tone(180, 0.26, 'sine', 0.24, { slide: 840 });
+        this.tone(360, 0.22, 'triangle', 0.14, { delay: 0.03, slide: 1120 });
+        this.noise(0.18, 0.14, 1200, 3800, 2.0, 'bandpass');
+        break;
+      case 'boost':
+        this.noise(0.32, 0.22, 600, 4400, 1.5, 'bandpass');
+        this.tone(240, 0.28, 'sawtooth', 0.11, { slide: 780 });
+        break;
+      case 'warp':
+        this.tone(980, 0.22, 'sine', 0.18, { slide: 280 });
+        this.tone(320, 0.28, 'triangle', 0.18, { delay: 0.08, slide: 1420 });
+        this.noise(0.24, 0.16, 4200, 900, 2.4, 'bandpass');
+        break;
+      case 'mine-arm':
+        this.tone(1480, 0.055, 'square', 0.14, { slide: 1620 });
+        break;
+      case 'mine-boom':
+        this.tone(110, 0.52, 'sine', 0.52, { slide: 26 });
+        this.tone(82, 0.45, 'sawtooth', 0.24, { slide: 28 });
+        this.noise(0.55, 0.42, 1600, 90, 0.8, 'lowpass');
+        break;
+      case 'overdrive':
+        [330, 440, 659, 880].forEach((f, i) => this.tone(f, 0.34, 'sawtooth', 0.11, { delay: i * 0.045 }));
+        this.noise(0.28, 0.16, 1800, 4800, 1.8, 'bandpass');
+        break;
+      case 'anomaly':
+        this.tone(420, 0.45, 'sawtooth', 0.14, { slide: 140 });
+        this.tone(150, 0.42, 'sawtooth', 0.14, { delay: 0.18, slide: 620 });
+        this.noise(0.45, 0.16, 3600, 700, 2.5, 'bandpass');
+        break;
+      case 'elevator':
+        this.tone(58, 0.95, 'sawtooth', 0.16, { slide: 76 });
+        this.noise(0.85, 0.14, 480, 180, 1.2, 'lowpass');
+        this.tone(784, 0.32, 'sine', 0.18, { delay: 0.95 });
+        this.tone(1046, 0.42, 'sine', 0.14, { delay: 1.06 });
+        break;
       case 'nearmiss': this.tone(740, 0.09, 'triangle', 0.15, { slide: 1180 }); this.tone(1180, 0.14, 'sine', 0.13, { delay: 0.05, slide: 1560 }); break;
       case 'stalker-alert': this.tone(110, 0.55, 'sawtooth', 0.24, { slide: 75 }); this.tone(116, 0.55, 'sawtooth', 0.2, { slide: 72 }); this.noise(0.3, 0.16, 1800, 300, 2); break;
       case 'cam-alert': this.tone(1320, 0.08, 'square', 0.12); this.tone(1320, 0.1, 'square', 0.12, { delay: 0.11 }); break;

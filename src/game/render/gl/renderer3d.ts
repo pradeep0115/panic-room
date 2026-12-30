@@ -263,7 +263,7 @@ export class Renderer3D {
     const vp = mul(proj, view);
     const rx = view[0], ry = view[4], rz = view[8], ux = view[1], uy = view[5], uz = view[9];
 
-    const horror = this.fear > 0 ? 2 : (S.horror ?? 1);
+    const horror = this.fear > 0 || sim.anomaly.kind === 'blackout' ? 2 : (S.horror ?? 1);
     const tl = sim.tensionLevel;
     const pal = world.palette;
     const dyn = this.dyn, fxb = this.fxb, shb = this.shb; dyn.clear(); fxb.clear(); shb.clear();
@@ -332,8 +332,22 @@ export class Renderer3D {
         S2.push().T(0, 0.03, 0.04); dyn.boxM(S2.m, 1.06, 0.06, 0.3, rgb('#141a22'), MAT.metal); S2.pop();
         S2.push().T(0, 1.72, 0); dyn.boxM(S2.m, 1.08, 0.18, 0.26, rgb('#18202a'), MAT.metal); S2.pop();
         S2.push().T(0, 1.72, 0.135); dyn.boxM(S2.m, 0.68, 0.065, 0.025, gcol, MAT.glow, 1.65 * flick); S2.pop();
-        // Animated swirling energy portal core!
+        // Animated swirling energy portal core + sliding armored Floor-Lift blast doors!
         S2.push().T(0, 0.84, 0.0); const pc = open ? rgb('#fff1c8') : gcol; dyn.boxM(S2.m, 0.78, 1.56, 0.07, pc, MAT.portal, 1.15 * flick); S2.pop();
+        if (real) {
+          const dExit = Math.hypot(p.x - cx, p.y - cy);
+          const openAmt = Math.max(0, Math.min(1, (4.2 - dExit) / 2.2));
+          for (const sd of [-1, 1]) {
+            const dxDoor = sd * (0.19 + openAmt * 0.24);
+            S2.push().T(dxDoor, 0.84, 0.07);
+            dyn.boxM(S2.m, 0.36, 1.54, 0.055, rgb('#202a36'), MAT.metal);
+            S2.push().T(-sd * 0.14, 0, 0.032); dyn.boxM(S2.m, 0.03, 1.38, 0.014, gcol, MAT.glow, 1.1); S2.pop();
+            S2.pop();
+          }
+          // Overhead illuminated "▲ FLOOR LIFT" chevron strip
+          S2.push().T(0, 1.92, 0.08); dyn.boxM(S2.m, 0.42, 0.09, 0.05, rgb('#141c26'), MAT.metal); S2.pop();
+          S2.push().T(0, 1.92, 0.11); dyn.boxM(S2.m, 0.26, 0.045, 0.02, gcol, MAT.glow, 1.8 * flick); S2.pop();
+        }
         if (locked) {
           S2.push().T(0, 0.84, 0.07); dyn.boxM(S2.m, 0.86, 0.11, 0.07, rgb('#161d26'), MAT.metal); S2.pop();
           S2.push().T(0, 0.84, 0.11); dyn.boxM(S2.m, 0.18, 0.18, 0.04, rgb('#ff3b4a'), MAT.glow, 1.8); S2.pop();
@@ -362,6 +376,55 @@ export class Renderer3D {
         dyn.box(f.x, fy - 0.1, f.y - 0.012, 0.42 + Math.sin(now * 5) * 0.02, 0.22, 0.024, col, MAT.glow, 1.1);
         lights.push({ x: f.x, y: base + 0.9, z: f.y, r: 2.8, col: [col[0], col[1], col[2]], mode: 0, kind: 'misc' });
       } else door(f.x, f.y, f.ch === 'F' ? 'fake' : 'fakewin', f.state, f.t);
+    }
+
+    // ---- Crazy Interactive Floor Gadgets: Anti-Grav Jump Pads, Turbo Boost Strips, Quantum Warps & Proximity Blast Mines!
+    for (const jp of sim.jumpPads) {
+      const base = c0(Math.floor(jp.x), Math.floor(jp.y));
+      const pulse = 0.72 + 0.28 * Math.sin(now * 6.5 + jp.x);
+      dyn.cyl(jp.x, base, jp.y, 0.42, 0.38, 0.045, 8, rgb('#18242c'), MAT.metal);
+      dyn.cyl(jp.x, base + 0.038, jp.y, 0.28, 0.28, 0.018, 8, rgb('#3cff9d'), MAT.glow, 1.4 * pulse);
+      for (let i = 0; i < 2; i++) {
+        const ph = (now * 1.35 + i * 0.5) % 1;
+        fxb.ring(jp.x, base + 0.06 + ph * 0.72, jp.y, 0.24 - ph * 0.05, 0.33 - ph * 0.05, 16, [0.22 * (1 - ph), 1.35 * (1 - ph), 0.65 * (1 - ph)], 1.35);
+      }
+      lights.push({ x: jp.x, y: base + 0.42, z: jp.y, r: 3.1, col: [0.22, 1.25, 0.65], mode: 0, kind: 'misc' });
+    }
+    for (const bp of sim.boosts) {
+      const base = c0(Math.floor(bp.x), Math.floor(bp.y));
+      const stB = new Stack(); stB.T(bp.x, base + 0.018, bp.y).RY(Math.PI / 2 - bp.yaw);
+      dyn.boxM(stB.m, 0.64, 0.025, 0.88, rgb('#1a212b'), MAT.metal);
+      for (let i = -1; i <= 1; i++) {
+        const ph = ((now * 3.5 + i * 0.33) % 1);
+        stB.push().T(0, 0.018, (ph - 0.5) * 0.74);
+        dyn.boxM(stB.m, 0.44, 0.012, 0.09, rgb('#ffd84a'), MAT.glow, 1.65);
+        stB.pop();
+      }
+      lights.push({ x: bp.x, y: base + 0.35, z: bp.y, r: 2.6, col: [1.3, 0.92, 0.22], mode: 0, kind: 'misc' });
+    }
+    for (const wp of sim.warps) {
+      const base = c0(Math.floor(wp.x), Math.floor(wp.y));
+      const wc = rgb(wp.color);
+      dyn.cyl(wp.x, base, wp.y, 0.44, 0.4, 0.05, 12, rgb('#1a1829'), MAT.metal);
+      dyn.cyl(wp.x, base + 0.04, wp.y, 0.32, 0.32, 0.018, 12, wc, MAT.portal, 1.4);
+      fxb.ring(wp.x, base + 0.16 + Math.sin(now * 4 + wp.x) * 0.06, wp.y, 0.28, 0.38, 18, [wc[0] * 1.4, wc[1] * 1.4, wc[2] * 1.4], 1.4);
+      fxb.ring(wp.x, base + 0.45 + Math.cos(now * 5 + wp.y) * 0.08, wp.y, 0.20, 0.28, 16, [0.35, 1.25, 1.4], 1.2);
+      lights.push({ x: wp.x, y: base + 0.55, z: wp.y, r: 3.6, col: [wc[0] * 1.4, wc[1] * 1.4, wc[2] * 1.4], mode: 0, kind: 'misc' });
+    }
+    for (const m of sim.mines) {
+      if (m.state === 'blown') continue;
+      const base = c0(Math.floor(m.x), Math.floor(m.y));
+      const armed = m.state === 'armed';
+      const lift = armed ? 0.12 + Math.sin(now * 28) * 0.03 : 0;
+      const blink = armed ? (Math.floor(now * 16) % 2 ? 2.4 : 0.4) : (Math.sin(now * 4 + m.x) > 0.3 ? 1.5 : 0.25);
+      dyn.cyl(m.x, base + lift, m.y, 0.24, 0.18, 0.075, 10, rgb('#1d222a'), MAT.metal);
+      dyn.cyl(m.x, base + lift + 0.065, m.y, 0.10, 0.07, 0.045, 8, rgb('#ff3044'), MAT.glow, blink);
+      if (armed) {
+        const prog = Math.min(1, m.t / 0.85);
+        fxb.ring(m.x, base + 0.02, m.y, 1.45, 1.58, 28, [1.9, 0.22, 0.16], 1.5);
+        fxb.ring(m.x, base + 0.025, m.y, 0.08, 1.55 * prog, 24, [1.3 * prog, 0.15, 0.08], 1.1);
+        lights.push({ x: m.x, y: base + 0.45, z: m.y, r: 4.5, col: [1.9 * blink * 0.5, 0.2, 0.14], mode: 0, kind: 'misc' });
+      }
     }
 
     // ---- collectible shards (spinning faceted golden diamond crystals + halo ring!)
@@ -555,6 +618,11 @@ export class Renderer3D {
         anim: p.anim, speed, grounded: p.grounded, vz: p.vz, landT: p.landT, react: p.react,
         dying: dying ? sim.phaseT : 0, won, now, turnBank: this.turnBank, flashlight: horror > 0, tensionCol: tcol, dashT: p.dashT,
       }, 1);
+      if (sim.overdriveT > 0) {
+        fxb.ring(p.x, p.z + 0.08, p.y, 0.34, 0.46, 20, [1.8, 1.25, 0.22], 1.55);
+        fxb.ring(p.x, p.z + 0.55 + Math.sin(now * 10) * 0.12, p.y, 0.32, 0.38, 18, [1.6, 0.9, 0.18], 1.3);
+        lights.push({ x: p.x, y: p.z + 0.75, z: p.y, r: 4.4, col: [1.75, 1.15, 0.25], mode: 0, kind: 'misc' });
+      }
       const lx = p.x - Math.cos(this.visFace) * 0.16, lz = p.y - Math.sin(this.visFace) * 0.16;
       fxb.billboard(lx, p.z + 0.68, lz, 0.14 + 0.02 * Math.sin(now * 6), rx, ry, rz, ux, uy, uz, [tcol[0] * 0.24, tcol[1] * 0.24, tcol[2] * 0.24], 1.0);
     }
@@ -800,8 +868,8 @@ export class Renderer3D {
       gl.uniform1i(this.U(this.uniPO, this.pPost, 'uScene'), 0);
       gl.uniform1i(this.U(this.uniPO, this.pPost, 'uBloom'), 1);
       gl.uniform1f(this.U(this.uniPO, this.pPost, 'uBloomI'), S.effects >= 2 ? 0.50 : 0.34);
-      const glitchAmt = Math.max(sim.rev.t > 0 ? 1.0 : sim.rev.warn > 0 ? 0.45 : 0.0, stalkerProx * 0.65);
-      const chromaAmt = S.reducedFlash ? 0.0 : (0.0009 + tl * 0.0008 + (sim.panic.active ? 0.0025 : 0) + glitchAmt * 0.005 + (sim.empWave.active ? 0.004 : 0));
+      const glitchAmt = Math.max(sim.rev.t > 0 ? 1.0 : sim.rev.warn > 0 ? 0.45 : 0.0, stalkerProx * 0.65, sim.anomaly.kind === 'glitch' ? 0.85 : 0.0);
+      const chromaAmt = S.reducedFlash ? 0.0 : (0.0009 + tl * 0.0008 + (sim.panic.active ? 0.0025 : 0) + glitchAmt * 0.005 + (sim.empWave.active ? 0.004 : 0) + (sim.overdriveT > 0 ? 0.0022 : 0));
       gl.uniform1f(this.U(this.uniPO, this.pPost, 'uChroma'), chromaAmt);
       gl.uniform1f(this.U(this.uniPO, this.pPost, 'uGrain'), S.reducedFlash ? 0.0 : (horror > 0 ? 0.022 : 0.012));
       gl.uniform1f(this.U(this.uniPO, this.pPost, 'uTime'), now);
@@ -869,6 +937,16 @@ export class Renderer3D {
         ctx.lineTo(cx + Math.cos(ang) * r1, cy + Math.sin(ang) * r1); ctx.stroke();
       }
       ctx.restore();
+    }
+    if (sim.overdriveT > 0 && !S.reducedFlash) {
+      const og = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.34, W / 2, H / 2, Math.max(W, H) * 0.75);
+      og.addColorStop(0, 'rgba(255,195,40,0)'); og.addColorStop(1, `rgba(255,180,30,${0.18 + 0.08 * Math.sin(now * 10)})`);
+      ctx.fillStyle = og; ctx.fillRect(0, 0, W, H);
+    }
+    if (sim.anomaly.kind === 'lowgrav' && !S.reducedFlash) {
+      const lg = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.35, W / 2, H / 2, Math.max(W, H) * 0.75);
+      lg.addColorStop(0, 'rgba(170,80,255,0)'); lg.addColorStop(1, 'rgba(155,75,255,0.16)');
+      ctx.fillStyle = lg; ctx.fillRect(0, 0, W, H);
     }
     if (sim.empWave.active && !S.reducedFlash) {
       const k = Math.max(0, 1 - sim.empWave.t / sim.empWave.dur);

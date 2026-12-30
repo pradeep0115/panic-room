@@ -1,5 +1,5 @@
 // Headless tests for the simulation. Run: npm test  (tsx tests/sim.test.ts)
-import { ALL_LEVELS } from '../src/game/levels';
+import { ALL_LEVELS, floorNumber } from '../src/game/levels';
 import { LEVELS_W1 as LEGACY } from './fixtures/legacyWorld1';
 import type { LevelDef } from '../src/game/levels/types';
 import { bestStartYaw, createSim, step, topOf, type Input, type Sim } from '../src/game/engine/sim';
@@ -397,6 +397,36 @@ console.log('Action mechanics, Stalker AI, EMP Pulse, Overseer AI, Modes & Armor
   const ms = missionsForDate('2026-12-29');
   ok(ms.length === 3 && new Set(ms.map((m) => m.kind)).size === 3, 'Daily Missions generate 3 distinct tasks');
   ok(runCoins(3, 0, 2, 3, true) > runCoins(3, 0, 2, 3, false) && TRAILS.length === 6 && BEAMS.length === 6 && SHOP_SKINS.length === 5, 'Coin rewards and Armory catalog verified');
+
+  // Floors 01..100, Jump Pads, Turbo Boosts, Quantum Warps, Proximity Mines, Chaos Anomalies & Overdrive
+  ok(floorNumber(ALL_LEVELS[0].id) === 1 && floorNumber(ALL_LEVELS[ALL_LEVELS.length - 1].id) === 100, 'floorNumber maps all 100 levels cleanly to Floors 01..100');
+  const sg = createSim(ALL_LEVELS.find((l) => l.id === 'w2-l2')!, { enableStalker: true, enableGadgets: true, enableMines: true, enableWarps: true, enableChaos: true });
+  sg.phase = 'playing';
+  ok(sg.jumpPads.length >= 1 && sg.warps.length === 2 && sg.mines.length >= 1, `crazy floor gadgets spawned (jp=${sg.jumpPads.length}, warps=${sg.warps.length}, mines=${sg.mines.length})`);
+  // Test Anti-Grav Jump Pad launch (must survive !inp.jump!)
+  const jp0 = sg.jumpPads[0];
+  sg.player.x = jp0.x; sg.player.y = jp0.y; sg.player.z = 0;
+  step(sg, IDLE, 1 / 60);
+  ok(sg.player.vz > 10.5, 'Anti-Gravity Jump Pad launches player sky-high without holding jump', `vz=${sg.player.vz}`);
+  // Test Quantum Floor Teleporter warp
+  const wp0 = sg.warps[0];
+  sg.player.x = wp0.x; sg.player.y = wp0.y; sg.player.z = 0; sg.player.vz = 0; sg.player.warpCd = 0;
+  step(sg, IDLE, 1 / 60);
+  ok(Math.hypot(sg.player.x - wp0.toX, sg.player.y - wp0.toY) < 0.25 && sg.player.warpCd > 1.5, 'Quantum Floor Teleporter warps player across chamber');
+  // Test Proximity Mine arming, detonation & blasting/stunning Cyber-Stalker!
+  const m0 = sg.mines[0];
+  sg.stalker!.x = m0.x; sg.stalker!.y = m0.y; sg.stalker!.stunT = 0; sg.stalker!.state = 'alert'; sg.stalker!.alertT = 2;
+  sg.player.x = m0.x + 0.9; sg.player.y = m0.y; sg.player.z = 0;
+  step(sg, IDLE, 1 / 60);
+  ok(m0.state === 'armed', 'Proximity Blast Mine arms on approach');
+  // Move player cleanly to safe start tile while Stalker remains inside blast radius!
+  sg.player.x = sg.start.x; sg.player.y = sg.start.y;
+  for (let i = 0; i < 60; i++) step(sg, IDLE, 1 / 60);
+  ok(m0.state === 'blown' && sg.stalker!.stunT > 3.5 && sg.phase === 'playing', 'Proximity Mine detonation blasts/stuns Stalker & rewards player dodge', `state=${m0.state} stunT=${sg.stalker!.stunT}`);
+  // Test Chaos Anomaly trigger
+  sg.time = 14.0;
+  step(sg, IDLE, 1 / 60);
+  ok(sg.anomaly.kind !== 'none' && sg.anomaly.t > 5.0, `Live Facility Chaos Anomaly activates (${sg.anomaly.kind})`);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

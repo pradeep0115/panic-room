@@ -97,6 +97,21 @@ export function Minimap({
         }
       }
 
+      // Floor gadgets (Jump Pads green, Quantum Warps violet, Proximity Mines red)
+      for (const jp of sim.jumpPads) {
+        if (!seen.data[Math.floor(jp.y) * sim.w + Math.floor(jp.x)]) continue;
+        ctx.fillStyle = '#3cff9d'; ctx.beginPath(); ctx.arc(ox + jp.x * scale, oy + jp.y * scale, 2.2, 0, Math.PI * 2); ctx.fill();
+      }
+      for (const wp of sim.warps) {
+        if (!seen.data[Math.floor(wp.y) * sim.w + Math.floor(wp.x)]) continue;
+        ctx.fillStyle = wp.color; ctx.beginPath(); ctx.arc(ox + wp.x * scale, oy + wp.y * scale, 2.5, 0, Math.PI * 2); ctx.fill();
+      }
+      for (const m of sim.mines) {
+        if (m.state === 'blown' || !seen.data[Math.floor(m.y) * sim.w + Math.floor(m.x)]) continue;
+        ctx.fillStyle = m.state === 'armed' ? '#ff2035' : '#ff8c42';
+        ctx.beginPath(); ctx.arc(ox + m.x * scale, oy + m.y * scale, m.state === 'armed' ? 3 : 2, 0, Math.PI * 2); ctx.fill();
+      }
+
       // Shards (once explored)
       ctx.fillStyle = '#ffe066';
       for (const k of sim.shards) {

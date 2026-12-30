@@ -28,6 +28,7 @@ export const nextLevelId = (id: string): string | null => {
   const i = ALL_LEVELS.findIndex((l) => l.id === id);
   return i >= 0 && i + 1 < ALL_LEVELS.length ? ALL_LEVELS[i + 1].id : null;
 };
+export const floorNumber = (id: string): number => Math.max(1, ALL_LEVELS.findIndex((l) => l.id === id) + 1);
 
 /** HORROR levels: same fair, bot-validated layouts, but played in forced darkness with extra (cosmetic) scares. */
 export const HORROR_INTROS: Record<string, string> = {

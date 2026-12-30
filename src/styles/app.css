@@ -173,6 +173,19 @@ button{font:inherit;color:inherit}
 .tbtn.emp{background:rgba(40,185,255,.32);border-color:rgba(100,235,255,.78);color:#d6faff;box-shadow:0 0 14px rgba(71,232,255,.28)}
 .stalkerTag{background:#3a0810!important;border-color:#ff2e44!important;color:#ffd0d6}
 .stalkerStunTag{background:#072536!important;border-color:#47e8ff!important;color:#d6fbff}
+.overdriveTag{top:calc(84px + var(--sa-t))!important;background:linear-gradient(90deg,#4a2c00,#381d00)!important;border-color:#ffd84a!important;color:#fff2a8;box-shadow:0 0 22px rgba(255,216,74,.45)}
+.anomalyTag{top:calc(154px + var(--sa-t))!important;background:rgba(36,10,56,.92)!important;border-color:#c47bff!important;color:#f0dbff;box-shadow:0 0 20px rgba(196,123,255,.4)}
+.floorTransfer{position:fixed;inset:0;z-index:25;background:#020408;overflow:hidden}
+.ftCanvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+.ftHud{position:relative;z-index:2;height:100%;display:flex;flex-direction:column;justify-content:space-between;align-items:center;padding:calc(22px + var(--sa-t)) 20px calc(28px + var(--sa-b));pointer-events:none}
+.ftTop{text-align:center;display:flex;flex-direction:column;align-items:center;gap:6px;background:rgba(5,10,16,.76);backdrop-filter:blur(10px);padding:12px 22px;border-radius:14px;border:1px solid rgba(79,224,208,.35)}
+.ftTop small{color:var(--acc);letter-spacing:.22em;font-size:.7rem;font-weight:800}.ftTop h2{letter-spacing:.14em;font-size:clamp(1.1rem,3.4vw,1.65rem)}
+.ftTags{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;margin-top:2px}.ftTags span{padding:3px 9px;border-radius:999px;background:rgba(79,224,208,.12);border:1px solid rgba(79,224,208,.35);color:#b2f7ef;font-size:.65rem;font-weight:800;letter-spacing:.08em}
+.ftBottom{display:flex;flex-direction:column;align-items:center;gap:10px;width:min(460px,92vw);pointer-events:auto}
+.ftStatus{padding:10px 20px;border-radius:999px;background:rgba(28,8,14,.88);border:1px solid #ff4a5a;color:#ffd0d6;font-weight:800;font-size:.82rem;letter-spacing:.14em;animation:pulse 1s infinite}
+.ftWalkBar{width:100%;height:7px;border-radius:99px;background:rgba(16,28,40,.9);border:1px solid rgba(79,224,208,.45);overflow:hidden}.ftWalkBar i{display:block;height:100%;background:linear-gradient(90deg,#25b2a4,#7df6ec);transition:width .06s linear}
+.ftPrompt{font-size:.78rem;letter-spacing:.1em;color:#d6e9f5;text-align:center;text-shadow:0 2px 8px #000}.ftPrompt b{color:#7df6ec}
+.ftEnterBtn{width:100%;max-width:340px;font-size:.92rem;min-height:52px}
 .menuScrim{position:fixed;inset:0;pointer-events:none;background:radial-gradient(circle at 52% 46%,rgba(4,8,14,.14),rgba(4,7,12,.72) 78%);z-index:0}
 .overseerCard{position:absolute;bottom:calc(62px + var(--sa-b));left:calc(14px + var(--sa-l));max-width:min(350px,82vw);padding:9px 13px;border-radius:12px;background:rgba(7,12,20,.88);backdrop-filter:blur(10px);border:1px solid rgba(79,224,208,.45);border-left:3px solid var(--acc);box-shadow:0 8px 26px rgba(0,0,0,.55);pointer-events:none;z-index:4;animation:ovSlide .26s ease-out both}
 .overseerCard.touchMode{top:calc(64px + var(--sa-t));bottom:auto;left:calc(12px + var(--sa-l));max-width:min(275px,56vw);padding:7px 11px}.overseerCard.touchMode p{font-size:.74rem}

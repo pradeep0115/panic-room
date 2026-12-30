@@ -20,7 +20,7 @@ export type SimEvent =
   | { t: 'banner'; text: string; sub?: string; ms: number; tone: Tone }
   | { t: 'nearmiss'; combo: number; points: number; label: string }
   | { t: 'emp'; hits: number; stalkerHit: boolean }
-  | { t: 'overseer'; trigger: 'fake' | 'reverse' | 'panic' | 'camera' | 'stalker' | 'emp' | 'emp_stalker' | 'nearmiss' }
+  | { t: 'overseer'; trigger: 'fake' | 'reverse' | 'panic' | 'camera' | 'stalker' | 'emp' | 'emp_stalker' | 'nearmiss' | 'mine' | 'warp' | 'overdrive' | 'anomaly' }
   | { t: 'died'; cause: string }
   | { t: 'won' }
   | { t: 'collect' }
@@ -43,9 +43,19 @@ export interface SimOpts {
   speedScale?: number;
   enableStalker?: boolean;
   enableCams?: boolean;
+  enableGadgets?: boolean;
+  enableMines?: boolean;
+  enableWarps?: boolean;
+  enableChaos?: boolean;
   trailColor?: string;
   trailColor2?: string;
 }
+
+export interface JumpPadRT { x: number; y: number; cd: number }
+export interface BoostPadRT { x: number; y: number; dx: number; dy: number; yaw: number; cd: number }
+export interface WarpPadRT { x: number; y: number; toX: number; toY: number; color: string; pair: number }
+export interface MineRT { x: number; y: number; state: 'idle' | 'armed' | 'blown'; t: number; beepIdx: number }
+export type AnomalyKind = 'none' | 'lowgrav' | 'hyperspeed' | 'blackout' | 'glitch';
 
 export interface StalkerRT {
   x: number; y: number; yaw: number;
@@ -120,6 +130,7 @@ export interface Sim {
     wallX: boolean; wallY: boolean;
     dashT: number; dashCd: number; dashX: number; dashY: number; dashesUsed: number;
     empCd: number; empUsed: number; afterimageCd: number;
+    boostT: number; boostX: number; boostY: number; warpCd: number;
   };
   phase: Phase;
   phaseT: number;
@@ -135,6 +146,13 @@ export interface Sim {
   fakes: FakeRT[];
   stalker: StalkerRT | null;
   cams: SecCamRT[];
+  jumpPads: JumpPadRT[];
+  boosts: BoostPadRT[];
+  warps: WarpPadRT[];
+  mines: MineRT[];
+  chaosEnabled: boolean;
+  anomaly: { kind: AnomalyKind; t: number; nextAt: number; label: string; count: number };
+  overdriveT: number;
   rev: { warn: number; t: number; inside: boolean; dur: number };
   panic: { active: boolean; t: number; remaining: number; waves: { x: number; y: number; at: number }[]; timedOut: boolean };
   exitLocked: boolean;
@@ -198,10 +216,14 @@ export function createSim(level: LevelDef, opts?: SimOpts): Sim {
   }
   const s: Sim = {
     level, w, h, cells, start, exits, shards, clues, panels,
-    player: { x: start.x, y: start.y, z: 0, vx: 0, vy: 0, vz: 0, grounded: true, coyote: 0, jumpBuf: 0, jumpHeld: false, face: 0, anim: 0, landT: 0, stepDist: 0, react: 'none', reactT: 0, airT: 0, wallX: false, wallY: false, dashT: 0, dashCd: 0, dashX: 1, dashY: 0, dashesUsed: 0, empCd: 0, empUsed: 0, afterimageCd: 0 },
+    player: { x: start.x, y: start.y, z: 0, vx: 0, vy: 0, vz: 0, grounded: true, coyote: 0, jumpBuf: 0, jumpHeld: false, face: 0, anim: 0, landT: 0, stepDist: 0, react: 'none', reactT: 0, airT: 0, wallX: false, wallY: false, dashT: 0, dashCd: 0, dashX: 1, dashY: 0, dashesUsed: 0, empCd: 0, empUsed: 0, afterimageCd: 0, boostT: 0, boostX: 1, boostY: 0, warpCd: 0 },
     phase: 'ready', phaseT: 0, clock: 0, trapTime: 0, time: 0, deaths: 0, lastCause: '', survivalBest: 0,
     lasers: [], blades: [], plates: [], fakes,
     stalker: null, cams: [],
+    jumpPads: [], boosts: [], warps: [], mines: [],
+    chaosEnabled: !!opts?.enableChaos,
+    anomaly: { kind: 'none', t: 0, nextAt: 13.5, label: '', count: 0 },
+    overdriveT: 0,
     rev: { warn: 0, t: 0, inside: false, dur: 3 },
     panic: { active: false, t: 0, remaining: 0, waves: [], timedOut: false },
     exitLocked: !!level.locksExit,
@@ -222,6 +244,7 @@ export function createSim(level: LevelDef, opts?: SimOpts): Sim {
   }
   if (opts?.enableStalker) s.stalker = buildStalker(s);
   if (opts?.enableCams) s.cams = buildSecCams(s);
+  if (opts?.enableGadgets || opts?.enableMines || opts?.enableWarps) buildFloorGadgets(s, opts);
   resetAttempt(s, true);
   return s;
 }
@@ -296,6 +319,86 @@ function buildSecCams(s: Sim): SecCamRT[] {
   return cams;
 }
 
+/** Deterministically populates safe flat open floor tiles with Jump Pads, Turbo Boost Strips, Quantum Warps & Proximity Mines. */
+function buildFloorGadgets(s: Sim, opts: SimOpts) {
+  const safeFlat: { x: number; y: number; dStart: number }[] = [];
+  const used = new Set<string>();
+  const key = (x: number, y: number) => `${Math.floor(x)},${Math.floor(y)}`;
+  const nearSpecial = (cx: number, cy: number, minD: number) => {
+    if (dist(cx, cy, s.start.x, s.start.y) < minD) return true;
+    for (const e of s.exits) if (dist(cx, cy, e.x, e.y) < minD) return true;
+    for (const a of s.panels) if (dist(cx, cy, a.x, a.y) < 1.8) return true;
+    for (const f of s.fakes) if (dist(cx, cy, f.x, f.y) < 1.8) return true;
+    for (const p of s.plates) if (dist(cx, cy, p.def.x + 0.5, p.def.y + 0.5) < 1.6 || dist(cx, cy, p.def.target[0] + 0.5, p.def.target[1] + 0.5) < 1.6) return true;
+    for (const sh of s.shards) if (dist(cx, cy, sh.x, sh.y) < 1.4) return true;
+    return false;
+  };
+  for (let y = 1; y < s.h - 1; y++) {
+    for (let x = 1; x < s.w - 1; x++) {
+      const c = s.cells[y][x];
+      if (c.kind !== 'floor' || c.top !== 0 || c.ch !== '#') continue;
+      const cx = x + 0.5, cy = y + 0.5;
+      if (nearSpecial(cx, cy, 2.4)) continue;
+      safeFlat.push({ x: cx, y: cy, dStart: dist(cx, cy, s.start.x, s.start.y) });
+    }
+  }
+  if (safeFlat.length < 4) return;
+  safeFlat.sort((a, b) => a.dStart - b.dStart);
+
+  // 1. Anti-Gravity Jump Pads (2 per floor when gadgets enabled)
+  if (opts.enableGadgets) {
+    for (const frac of [0.22, 0.68]) {
+      const cand = safeFlat[Math.floor(safeFlat.length * frac)];
+      if (!cand || used.has(key(cand.x, cand.y))) continue;
+      if (s.jumpPads.some((j) => dist(j.x, j.y, cand.x, cand.y) < 4.5)) continue;
+      s.jumpPads.push({ x: cand.x, y: cand.y, cd: 0 });
+      used.add(key(cand.x, cand.y));
+    }
+    // 2. Speed-Boost Overdrive Strips (pointing down open 3-tile corridors!)
+    for (const cand of safeFlat) {
+      if (s.boosts.length >= 2) break;
+      if (used.has(key(cand.x, cand.y))) continue;
+      if (s.boosts.some((b) => dist(b.x, b.y, cand.x, cand.y) < 5.5)) continue;
+      const ix = Math.floor(cand.x), iy = Math.floor(cand.y);
+      for (const [dx, dy, yaw] of [[1, 0, 0], [0, 1, Math.PI / 2], [-1, 0, Math.PI], [0, -1, -Math.PI / 2]] as [number, number, number][]) {
+        const c1 = s.cells[iy + dy]?.[ix + dx];
+        const c2 = s.cells[iy + dy * 2]?.[ix + dx * 2];
+        const c3 = s.cells[iy + dy * 3]?.[ix + dx * 3];
+        if (c1?.kind === 'floor' && c1.top === 0 && c2?.kind === 'floor' && c2.top === 0 && c3?.kind === 'floor' && c3.top === 0) {
+          s.boosts.push({ x: cand.x, y: cand.y, dx, dy, yaw, cd: 0 });
+          used.add(key(cand.x, cand.y));
+          break;
+        }
+      }
+    }
+  }
+
+  // 3. Paired Quantum Floor Teleporters (2 linked wormhole pads >= 5.5 tiles apart)
+  if (opts.enableWarps && safeFlat.length >= 8) {
+    const a = safeFlat.find((c, i) => i >= Math.floor(safeFlat.length * 0.14) && !used.has(key(c.x, c.y)));
+    const b = a ? [...safeFlat].reverse().find((c) => !used.has(key(c.x, c.y)) && dist(c.x, c.y, a.x, a.y) >= 5.5) : undefined;
+    if (a && b) {
+      s.warps.push({ x: a.x, y: a.y, toX: b.x, toY: b.y, color: '#b45cff', pair: 0 });
+      s.warps.push({ x: b.x, y: b.y, toX: a.x, toY: a.y, color: '#47e8ff', pair: 0 });
+      used.add(key(a.x, a.y));
+      used.add(key(b.x, b.y));
+    }
+  }
+
+  // 4. Proximity Blast Mines (placed on wide open tiles >= 4.2 tiles from start/exit)
+  if (opts.enableMines) {
+    for (const frac of [0.38, 0.56, 0.78]) {
+      if (s.mines.length >= 3) break;
+      const cand = safeFlat[Math.floor(safeFlat.length * frac)];
+      if (!cand || used.has(key(cand.x, cand.y))) continue;
+      if (cand.dStart < 4.2 || nearSpecial(cand.x, cand.y, 3.8)) continue;
+      if (s.mines.some((m) => dist(m.x, m.y, cand.x, cand.y) < 4.8)) continue;
+      s.mines.push({ x: cand.x, y: cand.y, state: 'idle', t: 0, beepIdx: 0 });
+      used.add(key(cand.x, cand.y));
+    }
+  }
+}
+
 export function resetAttempt(s: Sim, first = false) {
   for (const row of s.cells) for (const c of row) { c.st = 'ok'; c.t = 0; c.closed = false; }
   for (const l of s.lasers) { l.ang = l.def.phase; l.jamT = 0; }
@@ -308,6 +411,11 @@ export function resetAttempt(s: Sim, first = false) {
     s.stalker.state = 'patrol'; s.stalker.alertT = 0; s.stalker.lostT = 0; s.stalker.stunT = 0; s.stalker.stepDist = 0; s.stalker.wpIdx = 1 % s.stalker.waypoints.length;
   }
   for (const cm of s.cams) { cm.alert = 0; cm.jamT = 0; cm.triggered = false; }
+  for (const j of s.jumpPads) j.cd = 0;
+  for (const b of s.boosts) b.cd = 0;
+  for (const m of s.mines) { m.state = 'idle'; m.t = 0; m.beepIdx = 0; }
+  s.anomaly = { kind: 'none', t: 0, nextAt: 13.5, label: '', count: 0 };
+  s.overdriveT = 0;
   s.rev = { warn: 0, t: 0, inside: false, dur: 3 };
   s.panic = { active: false, t: 0, remaining: 0, waves: [], timedOut: false };
   s.exitLocked = !!s.level.locksExit;
@@ -319,7 +427,7 @@ export function resetAttempt(s: Sim, first = false) {
   const p = s.player;
   p.x = s.start.x; p.y = s.start.y; p.z = 0; p.vx = p.vy = p.vz = 0; p.grounded = true;
   p.coyote = 0; p.jumpBuf = 0; p.react = 'none'; p.reactT = 0; p.stepDist = 0; p.airT = 0; p.wallX = p.wallY = false;
-  p.dashT = 0; p.dashCd = 0; p.empCd = 0; p.afterimageCd = 0;
+  p.dashT = 0; p.dashCd = 0; p.empCd = 0; p.afterimageCd = 0; p.boostT = 0; p.warpCd = 0;
   s.phase = first ? 'ready' : 'respawning';
   s.phaseT = 0;
 }
@@ -447,6 +555,10 @@ export function step(s: Sim, inp: Input, rawDt: number) {
     if (moving || inp.jump || inp.dash || inp.emp) s.moved = true;
     if (s.nearMissCd > 0) s.nearMissCd = Math.max(0, s.nearMissCd - dt);
     if (s.comboT > 0) { s.comboT -= dt; if (s.comboT <= 0) { s.comboT = 0; s.combo = 0; } }
+    if (s.overdriveT > 0) {
+      s.overdriveT = Math.max(0, s.overdriveT - dt);
+      if (Math.random() < 0.45) spawn(s, 1, p.x, p.y, p.z + 0.35, '#ffd84a', 1.2, 1.3, 2.3);
+    }
   }
 
   movePlayer(s, inp, dt);
@@ -454,6 +566,7 @@ export function step(s: Sim, inp: Input, rawDt: number) {
 
   updateCells(s, dt);
   updateTraps(s, dt);
+  updateFloorGadgetsAndChaos(s, dt);
   updateStalkerAndCams(s, dt);
   updateInteractions(s, inp, dt);
   updateTension(s, dt);
@@ -465,13 +578,22 @@ function triggerNearMiss(s: Sim, label: string) {
   s.combo++;
   if (s.combo > s.maxCombo) s.maxCombo = s.combo;
   s.comboT = 4.5;
-  const pts = 120 * s.combo;
+  const mult = (s.overdriveT > 0 ? 2 : 1) * (s.anomaly.kind === 'glitch' ? 2 : 1);
+  const pts = 120 * s.combo * mult;
   s.comboScore += pts;
   s.nearMisses++;
   s.nearMissCd = 0.85;
   s.slowMo = 0.14;
   emit(s, { t: 'nearmiss', combo: s.combo, points: pts, label });
-  if (s.combo >= 2) emit(s, { t: 'overseer', trigger: 'nearmiss' });
+  if (s.combo >= 3 && s.overdriveT <= 0) {
+    s.overdriveT = 5.5;
+    sfx(s, 'overdrive', '[OVERDRIVE ACTIVATED]', [25, 20, 40]);
+    s.rings.push({ x: s.player.x, y: s.player.y, z: s.player.z + 0.08, maxR: 2.2, col: '#ffd84a', t: 0, dur: 0.4 });
+    banner(s, '🔥 OVERDRIVE MODE', 'info', 2000, '+30% Speed · 2× Dash · 2× Combo Score!');
+    emit(s, { t: 'overseer', trigger: 'overdrive' });
+  } else if (s.combo >= 2) {
+    emit(s, { t: 'overseer', trigger: 'nearmiss' });
+  }
   sfx(s, 'nearmiss', undefined, [12, 16, 22]);
   spawn(s, 10, s.player.x, s.player.y, s.player.z + 0.55, '#ffd84a', 2.8, 2.4, 2.8);
   spawn(s, 6, s.player.x, s.player.y, s.player.z + 0.55, '#4fe0d0', 2.4, 2.0, 2.5);
@@ -546,8 +668,11 @@ function hasLOS(s: Sim, ax: number, ay: number, bx: number, by: number): boolean
 
 function movePlayer(s: Sim, inp: Input, dt: number) {
   const p = s.player;
-  if (p.dashCd > 0) p.dashCd = Math.max(0, p.dashCd - dt);
+  const dashRate = s.overdriveT > 0 ? 2.0 : 1.0;
+  if (p.dashCd > 0) p.dashCd = Math.max(0, p.dashCd - dt * dashRate);
   if (p.empCd > 0) p.empCd = Math.max(0, p.empCd - dt);
+  if (p.boostT > 0) p.boostT = Math.max(0, p.boostT - dt);
+  if (p.warpCd > 0) p.warpCd = Math.max(0, p.warpCd - dt);
   if (inp.emp && p.empCd <= 0 && s.fakeWin <= 0 && s.phase === 'playing') {
     triggerEmp(s);
   }
@@ -556,6 +681,7 @@ function movePlayer(s: Sim, inp: Input, dt: number) {
   if (s.rev.t > 0) { mx = -mx; my = -my; }
   const mag = Math.hypot(mx, my);
   if (mag > 1) { mx /= mag; my /= mag; }
+  const runSpd = RUN * (s.overdriveT > 0 ? 1.30 : 1) * (s.anomaly.kind === 'hyperspeed' ? 1.28 : 1);
 
   // Tactical Dash trigger (explosive 0.17s speed burst + 3D hologram echoes + shockwave ring!)
   if (inp.dash && p.dashCd <= 0 && p.dashT <= 0 && s.fakeWin <= 0 && s.phase === 'playing') {
@@ -563,28 +689,33 @@ function movePlayer(s: Sim, inp: Input, dt: number) {
     const dy = mag > 0.1 ? my / mag : Math.sin(p.face);
     p.dashX = dx; p.dashY = dy;
     p.dashT = 0.17; p.dashCd = 1.25; p.dashesUsed++; p.afterimageCd = 0;
-    p.vx = dx * RUN * 2.35; p.vy = dy * RUN * 2.35;
+    p.vx = dx * runSpd * 2.35; p.vy = dy * runSpd * 2.35;
     p.face = Math.atan2(dy, dx);
     sfx(s, 'dash', undefined, 14);
-    s.rings.push({ x: p.x, y: p.y, z: p.z + 0.04, maxR: 1.05, col: s.trailColor !== '#9aa4b2' ? s.trailColor : '#4fe0d0', t: 0, dur: 0.28 });
-    spawn(s, 10, p.x, p.y, p.z + 0.35, s.trailColor, 2.4, 1.4, 2.8);
+    s.rings.push({ x: p.x, y: p.y, z: p.z + 0.04, maxR: 1.05, col: s.overdriveT > 0 ? '#ffd84a' : s.trailColor !== '#9aa4b2' ? s.trailColor : '#4fe0d0', t: 0, dur: 0.28 });
+    spawn(s, 10, p.x, p.y, p.z + 0.35, s.overdriveT > 0 ? '#ffd84a' : s.trailColor, 2.4, 1.4, 2.8);
     spawn(s, 6, p.x, p.y, p.z + 0.25, s.trailColor2, 1.8, 1.0, 2.4);
   }
   if (p.dashT > 0) {
     p.dashT = Math.max(0, p.dashT - dt);
-    p.vx = p.dashX * RUN * 2.35;
-    p.vy = p.dashY * RUN * 2.35;
+    p.vx = p.dashX * runSpd * 2.35;
+    p.vy = p.dashY * runSpd * 2.35;
     p.afterimageCd -= dt;
     if (p.afterimageCd <= 0 && s.afterimages.length < 6) {
       p.afterimageCd = 0.042;
       s.afterimages.push({ x: p.x, y: p.y, z: p.z, face: p.face, anim: p.anim, t: 0.28, maxT: 0.28 });
     }
-    if (Math.random() < 0.7) spawn(s, 1, p.x, p.y, p.z + 0.3, s.trailColor, 0.7, 0.5, 2.5);
+    if (Math.random() < 0.7) spawn(s, 1, p.x, p.y, p.z + 0.3, s.overdriveT > 0 ? '#ffd84a' : s.trailColor, 0.7, 0.5, 2.5);
+  } else if (p.boostT > 0) {
+    // Turbo Overdrive Strip surge with subtle steering control!
+    p.vx = (p.boostX * 0.75 + mx * 0.35) * runSpd * 1.92;
+    p.vy = (p.boostY * 0.75 + my * 0.35) * runSpd * 1.92;
+    if (Math.random() < 0.65) spawn(s, 1, p.x, p.y, p.z + 0.2, '#ffd84a', 1.4, 0.8, 2.4);
   } else {
     const accel = p.grounded ? 40 : 22;
-    const wantSpeed = Math.min(1, mag) * RUN;
-    const tx = p.wallY && Math.abs(mx) > 0.05 ? Math.sign(mx) * wantSpeed : mx * RUN;
-    const ty = p.wallX && Math.abs(my) > 0.05 ? Math.sign(my) * wantSpeed : my * RUN;
+    const wantSpeed = Math.min(1, mag) * runSpd;
+    const tx = p.wallY && Math.abs(mx) > 0.05 ? Math.sign(mx) * wantSpeed : mx * runSpd;
+    const ty = p.wallX && Math.abs(my) > 0.05 ? Math.sign(my) * wantSpeed : my * runSpd;
     const ax = Math.max(-accel * dt, Math.min(accel * dt, tx - p.vx));
     const ay = Math.max(-accel * dt, Math.min(accel * dt, ty - p.vy));
     p.vx += ax; p.vy += ay;
@@ -627,10 +758,11 @@ function movePlayer(s: Sim, inp: Input, dt: number) {
     p.vz = JUMP_V; p.grounded = false; p.coyote = 0; p.jumpBuf = 0;
     sfx(s, 'jump'); spawn(s, 4, p.x, p.y, p.z, '#aab', 1.2, 0.6, 2);
   }
-  if (!inp.jump && p.vz > 3.2) p.vz = 3.2; // variable jump height
+  if (!inp.jump && p.vz > 3.2 && p.vz <= JUMP_V + 0.5) p.vz = 3.2; // variable jump height (preserves Jump Pad mega-launches!)
 
   const zPrev = p.z;
-  p.vz -= GRAV * dt;
+  const gravEff = s.anomaly.kind === 'lowgrav' ? GRAV * 0.46 : GRAV;
+  p.vz -= gravEff * dt;
   p.z += p.vz * dt;
   const sup = supportTop(s, p.x, p.y, zPrev + STEP);
   if (p.vz <= 0 && sup > -Infinity && p.z <= sup) {
@@ -691,7 +823,7 @@ function startShake(s: Sim, c: Cell, x: number, y: number, dur: number) {
 
 function updateTraps(s: Sim, dt: number) {
   const p = s.player;
-  const boost = (s.panic.active ? s.level.panic?.laserBoost ?? 1 : 1) * s.speedScale;
+  const boost = (s.panic.active ? s.level.panic?.laserBoost ?? 1 : 1) * s.speedScale * (s.anomaly.kind === 'hyperspeed' ? 1.32 : 1);
   const pSpd = Math.hypot(p.vx, p.vy);
 
   for (const l of s.lasers) {
@@ -832,6 +964,143 @@ function updateTraps(s: Sim, dt: number) {
       }
     }
     if (s.panic.remaining <= 0 && !s.panic.timedOut) { s.panic.timedOut = true; die(s, 'Lockdown complete. You were too slow.'); }
+  }
+}
+
+const ANOMALY_POOL: { kind: AnomalyKind; label: string; sub: string }[] = [
+  { kind: 'lowgrav', label: 'LOW GRAVITY SURGE', sub: 'Gravity 46% — huge moon-jumps over traps!' },
+  { kind: 'hyperspeed', label: 'HYPER-OVERDRIVE', sub: 'Everything +30% speed — stay sharp!' },
+  { kind: 'blackout', label: 'POWER BLACKOUT', sub: 'Facility lights offline — flashlight & strobes only!' },
+  { kind: 'glitch', label: 'REALITY GLITCH STORM', sub: '2× Combo Score multiplier while glitching!' },
+];
+
+function updateFloorGadgetsAndChaos(s: Sim, dt: number) {
+  const p = s.player;
+
+  // 1. Anti-Gravity Jump Pads (catapults player sky-high over lasers/blades & onto high blocks!)
+  for (const jp of s.jumpPads) {
+    if (jp.cd > 0) jp.cd = Math.max(0, jp.cd - dt);
+    if (jp.cd <= 0 && dist(p.x, p.y, jp.x, jp.y) < 0.56 && p.z < 0.35) {
+      jp.cd = 0.6;
+      p.vz = 11.4;
+      p.grounded = false;
+      p.coyote = 0;
+      sfx(s, 'jumppad', '[anti-grav launch]', 20);
+      s.rings.push({ x: jp.x, y: jp.y, z: 0.08, maxR: 1.55, col: '#3cff9d', t: 0, dur: 0.35 });
+      spawn(s, 14, jp.x, jp.y, 0.25, '#3cff9d', 2.8, 4.6, 2.8);
+    }
+  }
+
+  // 2. Speed-Boost Overdrive Strips (rockets player down open corridors!)
+  for (const bp of s.boosts) {
+    if (bp.cd > 0) bp.cd = Math.max(0, bp.cd - dt);
+    if (bp.cd <= 0 && dist(p.x, p.y, bp.x, bp.y) < 0.58 && p.z < 0.35) {
+      bp.cd = 0.85;
+      p.boostT = 0.65;
+      p.boostX = bp.dx;
+      p.boostY = bp.dy;
+      p.face = bp.yaw;
+      sfx(s, 'boost', '[turbo boost]', 16);
+      s.rings.push({ x: bp.x, y: bp.y, z: 0.06, maxR: 1.35, col: '#ffd84a', t: 0, dur: 0.3 });
+      spawn(s, 12, bp.x, bp.y, 0.25, '#ffd84a', 3.0, 1.8, 2.5);
+    }
+  }
+
+  // 3. Paired Quantum Floor Teleporters (instant cross-chamber wormhole warp!)
+  if (p.warpCd <= 0 && p.z < 0.5) {
+    for (const wp of s.warps) {
+      if (dist(p.x, p.y, wp.x, wp.y) < 0.52) {
+        p.warpCd = 2.0;
+        s.rings.push({ x: wp.x, y: wp.y, z: 0.12, maxR: 1.8, col: wp.color, t: 0, dur: 0.4 });
+        spawn(s, 18, wp.x, wp.y, 0.5, wp.color, 3.2, 3.0, 2.8);
+        p.x = wp.toX;
+        p.y = wp.toY;
+        p.z = Math.max(p.z, 0.06);
+        s.rings.push({ x: wp.toX, y: wp.toY, z: 0.12, maxR: 2.0, col: '#47e8ff', t: 0, dur: 0.42 });
+        spawn(s, 20, wp.toX, wp.toY, 0.6, '#47e8ff', 3.5, 3.2, 2.8);
+        s.shake = Math.max(s.shake, 0.25);
+        sfx(s, 'warp', '[quantum warp]', [18, 12, 26]);
+        emit(s, { t: 'overseer', trigger: 'warp' });
+        break;
+      }
+    }
+  }
+
+  // 4. Proximity Blast Mines (blinking red fuse -> fiery shockwave; can BLAST & STUN the Cyber-Stalker!)
+  for (const m of s.mines) {
+    if (m.state === 'blown') {
+      m.t += dt;
+      continue;
+    }
+    const dP = dist(p.x, p.y, m.x, m.y);
+    const dSt = s.stalker && s.stalker.stunT <= 0 ? dist(s.stalker.x, s.stalker.y, m.x, m.y) : 99;
+    if (m.state === 'idle' && ((dP < 1.38 && p.z < 1.2) || dSt < 1.15)) {
+      m.state = 'armed';
+      m.t = 0;
+      m.beepIdx = 1;
+      sfx(s, 'mine-arm', '[proximity mine armed]', [15, 25, 15]);
+      if (dP < 2.2) emit(s, { t: 'overseer', trigger: 'mine' });
+    } else if (m.state === 'armed') {
+      m.t += dt;
+      const nextBeep = Math.floor(m.t / 0.24) + 1;
+      if (nextBeep > m.beepIdx && m.t < 0.82) {
+        m.beepIdx = nextBeep;
+        sfx(s, 'mine-arm');
+      }
+      if (m.t >= 0.85) {
+        m.state = 'blown';
+        m.t = 0;
+        sfx(s, 'mine-boom', '[MINE DETONATED]', [70, 30, 90]);
+        s.shake = Math.max(s.shake, 0.72);
+        s.rings.push({ x: m.x, y: m.y, z: 0.12, maxR: 2.4, col: '#ff5522', t: 0, dur: 0.45 });
+        s.rings.push({ x: m.x, y: m.y, z: 0.35, maxR: 1.9, col: '#ffd84a', t: 0, dur: 0.38 });
+        spawn(s, 28, m.x, m.y, 0.35, '#ff5522', 5.2, 4.4, 3.5);
+        spawn(s, 18, m.x, m.y, 0.45, '#ffd84a', 4.2, 3.8, 3.0);
+        // Check Stalker caught in mine blast -> STUNS & KNOCKS STALKER BACK!
+        if (s.stalker && dist(s.stalker.x, s.stalker.y, m.x, m.y) < 2.45) {
+          s.stalker.stunT = 4.5;
+          s.stalker.state = 'patrol';
+          s.comboScore += 250;
+          s.slowMo = Math.max(s.slowMo, 0.15);
+          sfx(s, 'stalker-stun', '[Stalker blasted by mine!]', [45, 25, 65]);
+          emit(s, { t: 'nearmiss', combo: Math.max(1, s.combo + 1), points: 250, label: 'STALKER MINE BLAST' });
+        }
+        // Check player in blast radius vs clutch dodge!
+        const blastD = dist(p.x, p.y, m.x, m.y);
+        if (blastD < 1.55 && p.z < 1.35) {
+          die(s, 'Blasted by a proximity mine.');
+          return;
+        }
+        if (blastD < 2.65) {
+          triggerNearMiss(s, 'MINE DODGE');
+        }
+      }
+    }
+  }
+
+  // 5. Live Facility Chaos Anomalies (every ~15s on Floors 2+, Daily & Endless)
+  if (s.chaosEnabled) {
+    if (s.anomaly.t > 0) {
+      s.anomaly.t -= dt;
+      if (s.anomaly.kind === 'lowgrav' && Math.random() < 0.35) {
+        spawn(s, 1, p.x + (Math.random() - 0.5) * 6, p.y + (Math.random() - 0.5) * 6, 0.15, '#c47bff', 0.4, 2.2, 2.2);
+      }
+      if (s.anomaly.t <= 0) {
+        s.anomaly.kind = 'none';
+        s.anomaly.label = '';
+        s.anomaly.nextAt = s.time + 15.0;
+      }
+    } else if (s.time >= s.anomaly.nextAt) {
+      const idx = (s.anomaly.count + s.w + s.h) % ANOMALY_POOL.length;
+      const pick = ANOMALY_POOL[idx];
+      s.anomaly.kind = pick.kind;
+      s.anomaly.label = pick.label;
+      s.anomaly.t = 6.5;
+      s.anomaly.count++;
+      sfx(s, 'anomaly', `[${pick.label}]`, [30, 20, 45]);
+      banner(s, `⚡ ANOMALY: ${pick.label}`, 'warn', 2400, pick.sub);
+      emit(s, { t: 'overseer', trigger: 'anomaly' });
+    }
   }
 }
 

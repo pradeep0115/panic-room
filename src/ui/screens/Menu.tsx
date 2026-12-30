@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { WORLDS, ALL_LEVELS, getLevel } from '../../game/levels';
+import { WORLDS, ALL_LEVELS, floorNumber, getLevel } from '../../game/levels';
 import { dailyChallengeFor } from '../../game/modes/modes';
 import { isUnlocked, isWorldUnlocked, rankInfo, rankPoints, totalCleared } from '../../systems/rankings/rankings';
 import { useSave } from '../../systems/save/save';
@@ -230,7 +230,7 @@ export function Menu({ nav, play, playDaily, playEndless }: { nav: (s: string) =
           </div>
         </section>
         <nav className="menuBtns" aria-label="main menu">
-          <Btn kind="primary" sub={started ? getLevel(cont)?.name : 'Begin'} onClick={() => play(cont)}>CONTINUE</Btn>
+          <Btn kind="primary" sub={started ? `Floor ${String(floorNumber(cont)).padStart(2, '0')} · ${getLevel(cont)?.name}` : 'Floor 01 · Entry Hall'} onClick={() => play(cont)}>CONTINUE</Btn>
           <Btn kind="arcade" sub={dailyDone ? `Cleared · 🔥 ${save.dailyStreak}d` : `${daily.modifierName} · Free`} onClick={() => playDaily?.()}>🔥 DAILY CHALLENGE</Btn>
           <Btn kind="arcade" sub={`1 Life · Best ${save.endlessBestRooms} rooms`} onClick={() => playEndless?.()}>∞ ENDLESS</Btn>
           <Btn onClick={() => play(ALL_LEVELS[0].id)}>PLAY</Btn>
@@ -307,7 +307,7 @@ export function Levels({ back, play, world }: { back: () => void; play: (id: str
               const rec = save.levels[l.id]; const open = isUnlocked(save, l.id);
               return (
                 <article key={l.id} className={`card level ${open ? '' : 'locked'} ${l.horror ? 'horror' : ''}`}>
-                  <div className="lnum">{l.index}</div>
+                  <div className="lnum">F{String(floorNumber(l.id)).padStart(2, '0')}</div>
                   <h3>{l.name}</h3>
                   <div className="pips" aria-label={`difficulty ${l.difficulty} of 5`}>{Array.from({ length: 5 }, (_, i) => <i key={i} className={i < l.difficulty ? 'on' : ''} />)}</div>
                   <Stars n={rec?.bestStars ?? 0} />

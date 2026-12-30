@@ -3,7 +3,7 @@ import { audio } from '../../game/audio/audio';
 import { vibrate } from '../../game/audio/haptics';
 import { bestStartYaw, createSim, step, TENSION_NAMES, type Sim } from '../../game/engine/sim';
 import { input } from '../../game/input/input';
-import { WORLDS, getLevel, getWorld, nextLevelId } from '../../game/levels';
+import { WORLDS, floorNumber, getLevel, getWorld, nextLevelId } from '../../game/levels';
 import { getTheme } from '../../game/levels/themes';
 import { dailyChallengeFor, nextEndlessLevel, type PlayMode } from '../../game/modes/modes';
 import { spendToken, useWallet, fmtMs, RESPAWNS_PER_TOKEN, MAX_TOKENS, claimDailyBonus, refillTokens, DAILY_BONUS_TOKENS } from '../../systems/wallet/wallet';
@@ -21,6 +21,7 @@ import { rankInfo, rankPoints, totalCleared } from '../../systems/rankings/ranki
 import { emptyRecord, getSave, updateSave, useSave } from '../../systems/save/save';
 import { Btn, Stars, fmtTime } from '../components/ui';
 import { shareRunCard } from '../components/ShareCard';
+import { FloorTransfer, type FloorTransferProps } from '../components/FloorTransfer';
 import { SettingsView } from '../screens/Settings';
 import { TouchControls } from './Touch';
 import { Minimap } from './Minimap';
@@ -33,12 +34,14 @@ interface Hud {
   clue: string; prompt: string; phase: string; fakeWin: boolean; alarm: boolean;
   rev: boolean; revWarn: boolean; locked: boolean;
   dashCd: number; empCd: number; combo: number; comboScore: number; nearMisses: number; stalkerState: string; stalkerStun: number;
+  overdriveT: number; anomalyLabel: string; anomalyT: number;
 }
 const H0: Hud = {
   time: 0, deaths: 0, got: 0, total: 0, tension: 0, panic: -1,
   clue: '', prompt: '', phase: 'ready', fakeWin: false, alarm: false,
   rev: false, revWarn: false, locked: false,
   dashCd: 0, empCd: 0, combo: 0, comboScore: 0, nearMisses: 0, stalkerState: '', stalkerStun: 0,
+  overdriveT: 0, anomalyLabel: '', anomalyT: 0,
 };
 
 interface Done {
@@ -109,6 +112,7 @@ export function GameView({
   const [subs, setSubs] = useState([] as { id: number; t: string }[]);
   const [dying, setDying] = useState('');
   const [done, setDone] = useState(null as Done | null);
+  const [floorLift, setFloorLift] = useState(null as Omit<FloorTransferProps, 'reduced'> | null);
   const [shareMsg, setShareMsg] = useState('');
   const [runKey, setRunKey] = useState(0);
   const [intro, setIntro] = useState(true);
@@ -150,10 +154,15 @@ export function GameView({
     const tr = trailRef.current;
     const enableStalker = !!(activeLevel.horror || activeLevel.panic || forceHorror || (playMode === 'endless' && endlessRef.current.room >= 2));
     const enableCams = !!(activeLevel.panic || activeLevel.difficulty >= 3 || playMode === 'endless');
+    const activeFloorNum = floorNumber(activeLevel.id);
     const sim = createSim(activeLevel, {
       speedScale: activeSpeedScale,
       enableStalker,
       enableCams,
+      enableGadgets: true,
+      enableMines: activeFloorNum >= 2 || playMode !== 'campaign',
+      enableWarps: activeFloorNum >= 3 || playMode !== 'campaign',
+      enableChaos: activeFloorNum >= 2 || playMode !== 'campaign',
       trailColor: tr.color,
       trailColor2: tr.color2,
     });
@@ -339,19 +348,32 @@ export function GameView({
               d.endlessBestScore = Math.max(d.endlessBestScore, er.score + res.score);
             });
             recordMissionProgress({ endless: 1, clears: 1, nodeath: 1 });
-            showBanner(`ROOM ${nextRoomNum} CLEARED!`, `+${res.score} pts · +${roomCoins} ◈ · Speed ${Math.round(Math.min(1.6, 1 + nextRoomNum * 0.06) * 100)}%`, 'info', 1400);
+            showBanner(`FLOOR ${nextRoomNum} CLEARED!`, `+${res.score} pts · +${roomCoins} ◈ · Speed ${Math.round(Math.min(1.6, 1 + nextRoomNum * 0.06) * 100)}%`, 'info', 1100);
+            const nextCur = nextEndlessLevel(nextRoomNum, nextSeen, er.seed);
+            const nextWorld = getWorld(nextCur.level.world);
             setTimeout(() => {
-              setEndlessRun((prev: typeof endlessRun) => ({
-                ...prev,
-                room: nextRoomNum,
-                score: prev.score + res.score,
-                time: prev.time + sim.time,
-                nearMisses: prev.nearMisses + sim.nearMisses,
-                coins: prev.coins + roomCoins,
-                seen: nextSeen,
-                cur: nextEndlessLevel(nextRoomNum, nextSeen, prev.seed),
-              }));
-            }, 950);
+              setFloorLift({
+                fromFloor: nextRoomNum,
+                toFloor: nextRoomNum + 1,
+                floorName: nextCur.level.name,
+                sectorName: nextWorld?.name ?? 'Endless Tower',
+                accent: nextWorld?.palette.accent ?? '#4fe0d0',
+                tags: [`${Math.round(nextCur.speedScale * 100)}% SPEED`, '1 LIFE', 'MINES + WARPS', 'CHAOS ANOMALIES'],
+                onEntered: () => {
+                  setFloorLift(null);
+                  setEndlessRun((prev: typeof endlessRun) => ({
+                    ...prev,
+                    room: nextRoomNum,
+                    score: prev.score + res.score,
+                    time: prev.time + sim.time,
+                    nearMisses: prev.nearMisses + sim.nearMisses,
+                    coins: prev.coins + roomCoins,
+                    seen: nextSeen,
+                    cur: nextCur,
+                  }));
+                },
+              });
+            }, 850);
             continue;
           }
 
@@ -482,6 +504,7 @@ export function GameView({
           rev: sim.rev.t > 0, revWarn: sim.rev.warn > 0, locked: sim.exitLocked,
           dashCd: sim.player.dashCd, empCd: sim.player.empCd, combo: sim.combo, comboScore: sim.comboScore, nearMisses: sim.nearMisses,
           stalkerState: sim.stalker ? sim.stalker.state : '', stalkerStun: sim.stalker ? sim.stalker.stunT : 0,
+          overdriveT: sim.overdriveT, anomalyLabel: sim.anomaly.label, anomalyT: sim.anomaly.t,
         });
       }
     };
@@ -499,8 +522,10 @@ export function GameView({
 
   useEffect(() => { input.joySens = save.settings.joySens; input.moveMode = save.settings.moveMode; audio.configure(save.settings); }, [save.settings]);
 
+  const activeFloor = floorNumber(activeLevel.id);
   const nxt = playMode === 'campaign' ? nextLevelId(activeLevel.id) : null;
   const nxtLvl = nxt ? getLevel(nxt) : null;
+  const nxtFloor = nxt ? floorNumber(nxt) : null;
   const worldDone = !!done && playMode === 'campaign' && (!nxtLvl || nxtLvl.world !== activeLevel.world);
   const allDone = !!done && playMode === 'campaign' && !nxt;
   const prevBestTime = playMode === 'campaign' ? (save.levels[activeLevel.id]?.bestTime ?? null) : null;
@@ -509,7 +534,7 @@ export function GameView({
   const tName = TENSION_NAMES[hud.tension];
   const touch = isTouch();
   const flash = hud.alarm && !S.reducedFlash;
-  const modalLocked = blocked || outLives || !!done || !!endlessOver;
+  const modalLocked = blocked || outLives || !!done || !!endlessOver || !!floorLift;
   const myRank = rankInfo(rankPoints(save)).name;
 
   const doShare = async (opts: { modeTitle: string; time: number | null; score: number; stars: number; deaths: number; nearMisses: number; rooms?: number }) => {
@@ -547,8 +572,8 @@ export function GameView({
           </small>
         </div>
         <div className="chip c">
-          <b>{playMode === 'daily' ? `DAILY · ${activeLevel.name}` : playMode === 'endless' ? `ENDLESS #${endlessRun.room + 1}` : activeLevel.name}</b>
-          <small>{hud.panic >= 0 ? '' : playMode === 'daily' ? `${dailyDef!.modifierName} · ${tName}` : `LEVEL ${activeLevel.index} · ${tName}`}</small>
+          <b>{playMode === 'daily' ? `DAILY · FLOOR ${String(activeFloor).padStart(2, '0')}` : playMode === 'endless' ? `ENDLESS · FLOOR ${String(endlessRun.room + 1).padStart(2, '0')}` : `FLOOR ${String(activeFloor).padStart(2, '0')} · ${activeLevel.name}`}</b>
+          <small>{hud.panic >= 0 ? '' : playMode === 'daily' ? `${dailyDef!.modifierName} · ${tName}` : `${world.name.toUpperCase()} · ${tName}`}</small>
         </div>
         <div className="chip r">
           <b>
@@ -566,6 +591,8 @@ export function GameView({
         <button className="pauseBtn" aria-label="Pause" title="Pause (Esc / P)" disabled={modalLocked} onClick={() => { audio.play('ui-click'); setPause(true); }}>❚❚</button>
       </div>
       <div className="tension" aria-label={`tension ${tName}`}>{[0, 1, 2, 3, 4].map((i) => <i key={i} className={i <= hud.tension && hud.tension > 0 ? `on l${i}` : ''} />)}</div>
+      {hud.overdriveT > 0 && <div className="warnTag overdriveTag">🔥 OVERDRIVE · 2× SCORE · {hud.overdriveT.toFixed(1)}s</div>}
+      {hud.anomalyT > 0 && hud.anomalyLabel && <div className="warnTag anomalyTag">⚡ {hud.anomalyLabel} · {hud.anomalyT.toFixed(1)}s</div>}
       {hud.stalkerStun > 0 ? (
         <div className="warnTag stalkerStunTag">⚡ STALKER EMP STUNNED · {hud.stalkerStun.toFixed(1)}s</div>
       ) : hud.stalkerState === 'chase' ? (
@@ -701,11 +728,40 @@ export function GameView({
           {done.ach.map((id: string) => <p key={id} className="good">🏆 {ACHIEVEMENTS.find((a) => a.id === id)?.name}</p>)}
           {worldDone && <p>{world.name} complete! Tokens refilled to {MAX_TOKENS}/{MAX_TOKENS} · Reward: {world.reward}. {allDone ? 'You conquered all 11 worlds of PANIC ROOM!' : 'Next world awaits.'}</p>}
           {shareMsg && <small className="good">{shareMsg}</small>}
-          {nxt && <Btn kind="primary" disabled={wal.tokens < 1} onClick={() => onLevel(nxt)} sub={wal.tokens < 1 ? `next token in ${fmtMs(wal.msToNext)}` : 'costs 1 ⚡ token'}>NEXT LEVEL</Btn>}
+          {nxt && nxtLvl && nxtFloor && (
+            <Btn
+              kind="primary"
+              disabled={wal.tokens < 1}
+              onClick={() => {
+                const nw = getWorld(nxtLvl.world);
+                const tgs = ['JUMP PADS + TURBO'];
+                if (nxtFloor >= 2) tgs.push('PROXIMITY MINES', 'CHAOS ANOMALIES');
+                if (nxtFloor >= 3) tgs.push('QUANTUM WARPS');
+                if (nxtLvl.horror) tgs.push('CYBER-STALKER HORROR');
+                setDone(null);
+                setFloorLift({
+                  fromFloor: activeFloor,
+                  toFloor: nxtFloor,
+                  floorName: nxtLvl.name,
+                  sectorName: nw?.name ?? world.name,
+                  accent: nw?.palette.accent ?? '#4fe0d0',
+                  tags: tgs,
+                  onEntered: () => {
+                    setFloorLift(null);
+                    onLevel(nxt);
+                  },
+                });
+              }}
+              sub={wal.tokens < 1 ? `next token in ${fmtMs(wal.msToNext)}` : `Ride lift & walk into Floor ${String(nxtFloor).padStart(2, '0')} · 1 ⚡`}
+            >
+              ▲ ENTER FLOOR {String(nxtFloor).padStart(2, '0')}
+            </Btn>
+          )}
           <Btn onClick={() => void doShare({ modeTitle: playMode === 'daily' ? `Daily Challenge (${dailyDef!.date})` : `${world.name} · Level ${activeLevel.index}`, time: done.res.time, score: done.res.score, stars: done.res.stars, deaths: done.res.deaths, nearMisses: done.nearMisses })}>↗ SHARE SCORE CARD</Btn>
           <Btn kind={nxt ? '' : 'primary'} disabled={playMode === 'campaign' && wal.tokens < 1} onClick={() => setRunKey((k: number) => k + 1)} sub={playMode !== 'campaign' ? 'Free replay' : wal.tokens < 1 ? `next token in ${fmtMs(wal.msToNext)}` : 'costs 1 ⚡ token'}>REPLAY</Btn>
           <Btn kind="ghost" onClick={onExit}>{playMode === 'campaign' ? 'LEVEL SELECT' : 'BACK TO MENU'}</Btn>
         </div></div>)}
+      {floorLift && <FloorTransfer {...floorLift} reduced={S.reducedFlash} />}
     </div>
   );
 }

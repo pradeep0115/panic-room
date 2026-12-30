@@ -14,6 +14,11 @@ export type OverseerTrigger =
   | 'emp'
   | 'emp_stalker'
   | 'nearmiss'
+  | 'mine'
+  | 'warp'
+  | 'overdrive'
+  | 'anomaly'
+  | 'floor_up'
   | 'death'
   | 'win'
   | 'pb';
@@ -126,6 +131,46 @@ const LINES: Record<OverseerTrigger, { mood: OverseerTransmission['mood']; lines
       'Razor-thin dodge. Are you actually enjoying this?',
       'Impressive reflexes, Subject. Escalating threat metrics.',
       'Combo surge detected. You are faster than the last batch.',
+    ],
+  },
+  mine: {
+    mood: 'alert',
+    lines: [
+      'Proximity mine triggered! Dash out of the blast ring!',
+      'Boom in 0.8 seconds. Hope you brought fast boots.',
+      'Explosive tripped — lure the Stalker into it if you dare.',
+    ],
+  },
+  warp: {
+    mood: 'mock',
+    lines: [
+      'Quantum floor pad activated. Try not to lose your atoms.',
+      'Wait — who authorized wormholes on this floor?!',
+      'Spatial rift jump detected. Recalibrating cameras...',
+    ],
+  },
+  overdrive: {
+    mood: 'impressed',
+    lines: [
+      'OVERDRIVE MODE! Subject is breaking containment limits!',
+      'Adrenaline maxed — 2x score surge & hyper-dash active!',
+      'Critical speed anomaly! Stop making my traps look slow!',
+    ],
+  },
+  anomaly: {
+    mood: 'alert',
+    lines: [
+      'CHAOS ANOMALY DETECTED! Facility physics destabilizing!',
+      'Reactor surge! Brace for live floor mutation!',
+      'Warning: Containment reality glitch in progress!',
+    ],
+  },
+  floor_up: {
+    mood: 'cold',
+    lines: [
+      'Lift ascending. The next floor has far fewer survivors.',
+      'Floor transfer engaged. Step through the gate when doors open.',
+      'Elevating Subject to higher security clearance. Good luck.',
     ],
   },
   death: {
