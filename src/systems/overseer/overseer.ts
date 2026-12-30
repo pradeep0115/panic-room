@@ -144,9 +144,10 @@ const LINES: Record<OverseerTrigger, { mood: OverseerTransmission['mood']; lines
   warp: {
     mood: 'mock',
     lines: [
-      'Quantum floor pad activated. Try not to lose your atoms.',
-      'Wait — who authorized wormholes on this floor?!',
-      'Spatial rift jump detected. Recalibrating cameras...',
+      'Thought the floor was solid? Enjoy the other side.',
+      'Hidden warp trap sprung. Your heartbeat just doubled.',
+      'Spatial ambush triggered. Don’t trust a single tile in here.',
+      'Surprise! That floorboard wasn’t even in this room.',
     ],
   },
   overdrive: {

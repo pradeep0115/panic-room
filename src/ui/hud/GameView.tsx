@@ -10,6 +10,7 @@ import { spendToken, useWallet, fmtMs, RESPAWNS_PER_TOKEN, MAX_TOKENS, claimDail
 import { IsoRenderer, type Focus } from '../../game/render/iso';
 import { GhostRecorder, decodeGhost, ghostAt, type GhostPose } from '../../game/engine/ghost';
 import { Renderer3D, webglSupported } from '../../game/render/gl/renderer3d';
+import { biomeForFloor } from '../../game/render/gl/biomes';
 import { CAM_ORDER, CAM_NAMES, type CamMode } from '../../game/render/gl/camera';
 import { scoreRun, type RunResult } from '../../game/scoring/scoring';
 import { ACHIEVEMENTS, SKINS, evaluate } from '../../systems/achievements/achievements';
@@ -152,16 +153,17 @@ export function GameView({
     livesRef.current = initLives; setLives(initLives);
 
     const tr = trailRef.current;
-    const enableStalker = !!(activeLevel.horror || activeLevel.panic || forceHorror || (playMode === 'endless' && endlessRef.current.room >= 2));
-    const enableCams = !!(activeLevel.panic || activeLevel.difficulty >= 3 || playMode === 'endless');
     const activeFloorNum = floorNumber(activeLevel.id);
+    const activeBiome = biomeForFloor(playMode === 'endless' ? endlessRef.current.room + 1 : activeFloorNum);
+    const enableStalker = !!(activeLevel.horror || activeLevel.panic || forceHorror || (activeFloorNum >= 2 && activeFloorNum % 3 === 2) || (playMode === 'endless' && endlessRef.current.room >= 1));
+    const enableCams = !!(activeLevel.panic || activeLevel.difficulty >= 3 || playMode === 'endless');
     const sim = createSim(activeLevel, {
       speedScale: activeSpeedScale,
       enableStalker,
       enableCams,
       enableGadgets: true,
       enableMines: activeFloorNum >= 2 || playMode !== 'campaign',
-      enableWarps: activeFloorNum >= 3 || playMode !== 'campaign',
+      enableWarps: activeFloorNum >= 2 || playMode !== 'campaign',
       enableChaos: activeFloorNum >= 2 || playMode !== 'campaign',
       trailColor: tr.color,
       trailColor2: tr.color2,
@@ -189,9 +191,10 @@ export function GameView({
         fit();
       }
     };
-    const isHorrorRoom = !!(activeLevel.horror || forceHorror);
-    if (r3) r3.fear = isHorrorRoom ? settingsRef.current.horrorLevels : 0;
-    if (r3) r3.onScare = (k: 'watch' | 'jump') => { audio.play(k === 'jump' ? 'scare' : 'whisper'); if (k === 'jump') vibrate([40, 30, 80], settingsRef.current.haptics, settingsRef.current.hapticIntensity); };
+    const isHorrorRoom = !!(activeLevel.horror || forceHorror || activeBiome.darkness <= 0.64);
+    if (r3) r3.fear = activeLevel.horror || forceHorror ? settingsRef.current.horrorLevels : (settingsRef.current.horrorLevels >= 2 ? 1 : 0);
+    if (r3) r3.onScare = (k: 'watch' | 'jump') => { audio.play(k === 'jump' ? 'scare' : 'whisper'); if (k === 'jump') { audio.play('screech'); vibrate([40, 30, 80], settingsRef.current.haptics, settingsRef.current.hapticIntensity); } };
+    if (r3) r3.onLightning = () => { audio.play('thunder'); };
 
     let focus: Focus | null = null; let raf = 0; let last = 0; let hudT = 0; let over = false;
     let introGone = playMode === 'endless' && endlessRef.current.room > 0;
@@ -289,6 +292,10 @@ export function GameView({
           if (e.sub && S.subtitles) subtitle(e.sub);
         } else if (e.t === 'focus') focus = { x: e.x, y: e.y, until: performance.now() / 1000 + e.ms / 1000 };
         else if (e.t === 'banner') showBanner(e.text, e.sub, e.tone, e.ms);
+        else if (e.t === 'scare') {
+          r3?.triggerScare(true);
+          if (e.kind === 'warp') audio.play('screech');
+        }
         else if (e.t === 'overseer') speakOverseer(e.trigger);
         else if (e.t === 'nearmiss') {
           const nid = ++nearId;
@@ -351,14 +358,15 @@ export function GameView({
             showBanner(`FLOOR ${nextRoomNum} CLEARED!`, `+${res.score} pts · +${roomCoins} ◈ · Speed ${Math.round(Math.min(1.6, 1 + nextRoomNum * 0.06) * 100)}%`, 'info', 1100);
             const nextCur = nextEndlessLevel(nextRoomNum, nextSeen, er.seed);
             const nextWorld = getWorld(nextCur.level.world);
+            const nextBio = biomeForFloor(nextRoomNum + 1);
             setTimeout(() => {
               setFloorLift({
                 fromFloor: nextRoomNum,
                 toFloor: nextRoomNum + 1,
-                floorName: nextCur.level.name,
+                floorName: `${nextBio.name} · ${nextCur.level.name}`,
                 sectorName: nextWorld?.name ?? 'Endless Tower',
-                accent: nextWorld?.palette.accent ?? '#4fe0d0',
-                tags: [`${Math.round(nextCur.speedScale * 100)}% SPEED`, '1 LIFE', 'MINES + WARPS', 'CHAOS ANOMALIES'],
+                accent: nextBio.accent,
+                tags: [nextBio.short.toUpperCase(), `${Math.round(nextCur.speedScale * 100)}% SPEED`, 'HIDDEN WARP TRAPS', 'MINES + CHAOS'],
                 onEntered: () => {
                   setFloorLift(null);
                   setEndlessRun((prev: typeof endlessRun) => ({
@@ -487,7 +495,7 @@ export function GameView({
       yawRef.current = shownMode === 'third' || shownMode === 'first' || shownMode === 'visitor' ? input.yaw : sim.player.face;
       const activeWorld = worldRef.current;
       if (shownMode !== 'classic' && r3) {
-        r3.draw({ sim, world: activeWorld, settings: S, focus, skin: skinRef.current, beamCol: beamRef.current, now: ms / 1000, dt: pausedRef.current ? 0 : simDt, mode: shownMode as CamMode, sex: S.avatar, ghost });
+        r3.draw({ sim, world: activeWorld, biome: activeBiome, settings: S, focus, skin: skinRef.current, beamCol: beamRef.current, now: ms / 1000, dt: pausedRef.current ? 0 : simDt, mode: shownMode as CamMode, sex: S.avatar, ghost });
       } else {
         rd.draw({ sim, world: activeWorld, settings: S, focus, skin: skinRef.current, now: ms / 1000, dt: pausedRef.current ? 0 : simDt, ghost });
       }
@@ -523,6 +531,7 @@ export function GameView({
   useEffect(() => { input.joySens = save.settings.joySens; input.moveMode = save.settings.moveMode; audio.configure(save.settings); }, [save.settings]);
 
   const activeFloor = floorNumber(activeLevel.id);
+  const floorBiome = biomeForFloor(playMode === 'endless' ? endlessRun.room + 1 : activeFloor);
   const nxt = playMode === 'campaign' ? nextLevelId(activeLevel.id) : null;
   const nxtLvl = nxt ? getLevel(nxt) : null;
   const nxtFloor = nxt ? floorNumber(nxt) : null;
@@ -572,8 +581,8 @@ export function GameView({
           </small>
         </div>
         <div className="chip c">
-          <b>{playMode === 'daily' ? `DAILY · FLOOR ${String(activeFloor).padStart(2, '0')}` : playMode === 'endless' ? `ENDLESS · FLOOR ${String(endlessRun.room + 1).padStart(2, '0')}` : `FLOOR ${String(activeFloor).padStart(2, '0')} · ${activeLevel.name}`}</b>
-          <small>{hud.panic >= 0 ? '' : playMode === 'daily' ? `${dailyDef!.modifierName} · ${tName}` : `${world.name.toUpperCase()} · ${tName}`}</small>
+          <b>{playMode === 'daily' ? `DAILY · FLOOR ${String(activeFloor).padStart(2, '0')}` : playMode === 'endless' ? `ENDLESS · FLOOR ${String(endlessRun.room + 1).padStart(2, '0')}` : `FLOOR ${String(activeFloor).padStart(2, '0')} · ${floorBiome.short.toUpperCase()}`}</b>
+          <small>{hud.panic >= 0 ? '' : playMode === 'daily' ? `${floorBiome.name} · ${tName}` : `${activeLevel.name} · ${tName}`}</small>
         </div>
         <div className="chip r">
           <b>
@@ -734,17 +743,17 @@ export function GameView({
               disabled={wal.tokens < 1}
               onClick={() => {
                 const nw = getWorld(nxtLvl.world);
-                const tgs = ['JUMP PADS + TURBO'];
-                if (nxtFloor >= 2) tgs.push('PROXIMITY MINES', 'CHAOS ANOMALIES');
-                if (nxtFloor >= 3) tgs.push('QUANTUM WARPS');
-                if (nxtLvl.horror) tgs.push('CYBER-STALKER HORROR');
+                const nb = biomeForFloor(nxtFloor);
+                const tgs = [nb.name.toUpperCase(), 'JUMP PADS + TURBO'];
+                if (nxtFloor >= 2) tgs.push('HIDDEN WARP TRAPS', 'PROXIMITY MINES', 'CHAOS ANOMALIES');
+                if (nxtLvl.horror || (nxtFloor >= 2 && nxtFloor % 3 === 2)) tgs.push('CYBER-STALKER HORROR');
                 setDone(null);
                 setFloorLift({
                   fromFloor: activeFloor,
                   toFloor: nxtFloor,
-                  floorName: nxtLvl.name,
+                  floorName: `${nb.name} — ${nxtLvl.name}`,
                   sectorName: nw?.name ?? world.name,
-                  accent: nw?.palette.accent ?? '#4fe0d0',
+                  accent: nb.accent,
                   tags: tgs,
                   onEntered: () => {
                     setFloorLift(null);

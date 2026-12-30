@@ -8,6 +8,7 @@ import { SHOP_SKINS, getBeam } from '../../systems/shop/shop';
 import { claimMission, missionsForDate, todayKey } from '../../systems/missions/missions';
 import { audio } from '../../game/audio/audio';
 import { webglSupported } from '../../game/render/gl/renderer3d';
+import { biomeForFloor } from '../../game/render/gl/biomes';
 import { Btn, Runner, Screen, Stars, TokenBar, fmtTime } from '../components/ui';
 import { MenuScene3D } from '../components/MenuScene3D';
 import { AVATARS } from './Boot';
@@ -307,7 +308,7 @@ export function Levels({ back, play, world }: { back: () => void; play: (id: str
               const rec = save.levels[l.id]; const open = isUnlocked(save, l.id);
               return (
                 <article key={l.id} className={`card level ${open ? '' : 'locked'} ${l.horror ? 'horror' : ''}`}>
-                  <div className="lnum">F{String(floorNumber(l.id)).padStart(2, '0')}</div>
+                  <div className="lnum">F{String(floorNumber(l.id)).padStart(2, '0')} <small className="biomeTag">{biomeForFloor(floorNumber(l.id)).short}</small></div>
                   <h3>{l.name}</h3>
                   <div className="pips" aria-label={`difficulty ${l.difficulty} of 5`}>{Array.from({ length: 5 }, (_, i) => <i key={i} className={i < l.difficulty ? 'on' : ''} />)}</div>
                   <Stars n={rec?.bestStars ?? 0} />

@@ -84,7 +84,7 @@ button{font:inherit;color:inherit}
 .card .btn{margin-top:auto}
 .card.world{border-top:3px solid var(--wc,var(--acc))}.card.locked{opacity:.6}.soon{color:var(--mute);font-size:.82rem}
 .swatch{display:flex;height:10px;border-radius:5px;overflow:hidden}.swatch i{flex:1}
-.lnum{font-size:2rem;font-weight:900;color:var(--acc)}.pips{display:flex;gap:4px}.pips i{width:14px;height:6px;border-radius:3px;background:#22303d}.pips i.on{background:var(--warn)}
+.lnum{font-size:1.75rem;font-weight:900;color:var(--acc);display:flex;align-items:baseline;justify-content:space-between;gap:6px}.biomeTag{font-size:.66rem;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:#c8dde8;background:rgba(79,224,208,.12);border:1px solid rgba(79,224,208,.28);padding:2px 7px;border-radius:999px}.pips{display:flex;gap:4px}.pips i{width:14px;height:6px;border-radius:3px;background:#22303d}.pips i.on{background:var(--warn)}
 .tags{color:var(--mute);font-size:.68rem}.stars i{font-style:normal;color:#2b3947;font-size:1.2rem}.stars i.on{color:#ffd23f}
 .medal{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;background:#17222d;font-weight:900}.ach.got .medal{background:var(--good);color:#06200a}
 .skins{display:flex;gap:12px;flex-wrap:wrap;justify-content:center}.skins.small{justify-content:flex-start}

@@ -20,6 +20,7 @@ export type SimEvent =
   | { t: 'banner'; text: string; sub?: string; ms: number; tone: Tone }
   | { t: 'nearmiss'; combo: number; points: number; label: string }
   | { t: 'emp'; hits: number; stalkerHit: boolean }
+  | { t: 'scare'; kind: 'warp' | 'stalker' }
   | { t: 'overseer'; trigger: 'fake' | 'reverse' | 'panic' | 'camera' | 'stalker' | 'emp' | 'emp_stalker' | 'nearmiss' | 'mine' | 'warp' | 'overdrive' | 'anomaly' }
   | { t: 'died'; cause: string }
   | { t: 'won' }
@@ -53,7 +54,7 @@ export interface SimOpts {
 
 export interface JumpPadRT { x: number; y: number; cd: number }
 export interface BoostPadRT { x: number; y: number; dx: number; dy: number; yaw: number; cd: number }
-export interface WarpPadRT { x: number; y: number; toX: number; toY: number; color: string; pair: number }
+export interface WarpPadRT { x: number; y: number; toX: number; toY: number; color: string; pair: number; revealed: boolean }
 export interface MineRT { x: number; y: number; state: 'idle' | 'armed' | 'blown'; t: number; beepIdx: number }
 export type AnomalyKind = 'none' | 'lowgrav' | 'hyperspeed' | 'blackout' | 'glitch';
 
@@ -378,8 +379,8 @@ function buildFloorGadgets(s: Sim, opts: SimOpts) {
     const a = safeFlat.find((c, i) => i >= Math.floor(safeFlat.length * 0.14) && !used.has(key(c.x, c.y)));
     const b = a ? [...safeFlat].reverse().find((c) => !used.has(key(c.x, c.y)) && dist(c.x, c.y, a.x, a.y) >= 5.5) : undefined;
     if (a && b) {
-      s.warps.push({ x: a.x, y: a.y, toX: b.x, toY: b.y, color: '#b45cff', pair: 0 });
-      s.warps.push({ x: b.x, y: b.y, toX: a.x, toY: a.y, color: '#47e8ff', pair: 0 });
+      s.warps.push({ x: a.x, y: a.y, toX: b.x, toY: b.y, color: '#c048ff', pair: 0, revealed: false });
+      s.warps.push({ x: b.x, y: b.y, toX: a.x, toY: a.y, color: '#ff3b6b', pair: 0, revealed: false });
       used.add(key(a.x, a.y));
       used.add(key(b.x, b.y));
     }
@@ -413,6 +414,7 @@ export function resetAttempt(s: Sim, first = false) {
   for (const cm of s.cams) { cm.alert = 0; cm.jamT = 0; cm.triggered = false; }
   for (const j of s.jumpPads) j.cd = 0;
   for (const b of s.boosts) b.cd = 0;
+  for (const wp of s.warps) wp.revealed = false;
   for (const m of s.mines) { m.state = 'idle'; m.t = 0; m.beepIdx = 0; }
   s.anomaly = { kind: 'none', t: 0, nextAt: 13.5, label: '', count: 0 };
   s.overdriveT = 0;
@@ -1006,20 +1008,28 @@ function updateFloorGadgetsAndChaos(s: Sim, dt: number) {
     }
   }
 
-  // 3. Paired Quantum Floor Teleporters (instant cross-chamber wormhole warp!)
+  // 3. HIDDEN Trap Teleporters (invisible spatial anomaly traps until sprung!)
   if (p.warpCd <= 0 && p.z < 0.5) {
     for (const wp of s.warps) {
       if (dist(p.x, p.y, wp.x, wp.y) < 0.52) {
-        p.warpCd = 2.0;
-        s.rings.push({ x: wp.x, y: wp.y, z: 0.12, maxR: 1.8, col: wp.color, t: 0, dur: 0.4 });
-        spawn(s, 18, wp.x, wp.y, 0.5, wp.color, 3.2, 3.0, 2.8);
+        const surprise = !wp.revealed;
+        for (const w2 of s.warps) if (w2.pair === wp.pair) w2.revealed = true;
+        p.warpCd = 2.2;
+        s.rings.push({ x: wp.x, y: wp.y, z: 0.12, maxR: 2.0, col: '#ff2e55', t: 0, dur: 0.42 });
+        spawn(s, 22, wp.x, wp.y, 0.5, '#ff2e55', 3.6, 3.2, 3.0);
         p.x = wp.toX;
         p.y = wp.toY;
         p.z = Math.max(p.z, 0.06);
-        s.rings.push({ x: wp.toX, y: wp.toY, z: 0.12, maxR: 2.0, col: '#47e8ff', t: 0, dur: 0.42 });
-        spawn(s, 20, wp.toX, wp.toY, 0.6, '#47e8ff', 3.5, 3.2, 2.8);
-        s.shake = Math.max(s.shake, 0.25);
-        sfx(s, 'warp', '[quantum warp]', [18, 12, 26]);
+        p.react = 'fear'; p.reactT = 1.4;
+        s.tension = Math.max(s.tension, 3.2);
+        s.rings.push({ x: wp.toX, y: wp.toY, z: 0.12, maxR: 2.2, col: '#c048ff', t: 0, dur: 0.45 });
+        spawn(s, 24, wp.toX, wp.toY, 0.6, '#c048ff', 3.8, 3.4, 3.0);
+        s.shake = Math.max(s.shake, surprise ? 0.58 : 0.3);
+        sfx(s, surprise ? 'warp-trap' : 'warp', '[hidden warp trap sprung!]', [35, 20, 65]);
+        if (surprise) {
+          banner(s, 'HIDDEN WARP TRAP!', 'prank', 2100, 'The floor tore open beneath you.');
+          emit(s, { t: 'scare', kind: 'warp' });
+        }
         emit(s, { t: 'overseer', trigger: 'warp' });
         break;
       }
@@ -1160,6 +1170,7 @@ function updateStalkerAndCams(s: Sim, dt: number) {
     if (spotted) {
       st.state = 'alert'; st.alertT = 0.62; st.lostT = 0;
       sfx(s, 'stalker-alert', '[something saw you]', [40, 25, 65]);
+      emit(s, { t: 'scare', kind: 'stalker' });
       emit(s, { t: 'overseer', trigger: 'stalker' });
       if (!st.announced) {
         st.announced = true;

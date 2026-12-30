@@ -103,7 +103,8 @@ export function Minimap({
         ctx.fillStyle = '#3cff9d'; ctx.beginPath(); ctx.arc(ox + jp.x * scale, oy + jp.y * scale, 2.2, 0, Math.PI * 2); ctx.fill();
       }
       for (const wp of sim.warps) {
-        if (!seen.data[Math.floor(wp.y) * sim.w + Math.floor(wp.x)]) continue;
+        // Hidden warp traps stay completely concealed on the minimap until sprung!
+        if (!wp.revealed || !seen.data[Math.floor(wp.y) * sim.w + Math.floor(wp.x)]) continue;
         ctx.fillStyle = wp.color; ctx.beginPath(); ctx.arc(ox + wp.x * scale, oy + wp.y * scale, 2.5, 0, Math.PI * 2); ctx.fill();
       }
       for (const m of sim.mines) {

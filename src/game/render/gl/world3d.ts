@@ -2,6 +2,7 @@
 // Coordinates: GL x = sim x, GL y = up, GL z = sim y.
 import { Batch, MAT, rgb, mulc, mix } from './batch';
 import { Stack } from './mat';
+import { emitBiomeBlock, emitBiomeTall, type BiomeDef } from './biomes';
 import type { Sim, Cell } from '../../engine/sim';
 import type { Deco } from '../../levels/types';
 
@@ -18,41 +19,48 @@ const SIGNS: [string, string][] = [['#d4a521', '#14161a'], ['#b82937', '#f5f5f5'
 
 const topOf = (c: Cell) => (c.closed ? WALL_H : c.kind === 'wall' ? WALL_H : c.top);
 
-export function buildStatic(sim: Sim, pal: { floor: string; floor2: string; wall: string; accent: string; danger: string }): WorldMesh {
+export function buildStatic(
+  sim: Sim,
+  pal: { floor: string; floor2: string; wall: string; accent: string; danger: string },
+  biome?: BiomeDef,
+): WorldMesh {
   const b = new Batch(120000);
   const ceil = new Batch(18000);
   const lights: LightDef[] = [];
   const W = sim.w, H = sim.h;
-  const floorA = rgb(pal.floor), floorB = rgb(pal.floor2), wallC = rgb(pal.wall);
-  const ceilCol = mulc(wallC, 0.44);
-  const beamCol = mulc(wallC, 0.28);
+  const floorA = biome ? rgb(biome.floorA) : rgb(pal.floor);
+  const floorB = biome ? rgb(biome.floorB) : rgb(pal.floor2);
+  const wallC = biome ? rgb(biome.wall) : rgb(pal.wall);
+  const ceilCol = biome ? rgb(biome.ceil) : mulc(wallC, 0.44);
+  const beamCol = biome ? rgb(biome.trim) : mulc(wallC, 0.28);
 
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const c = sim.cells[y][x];
     if (c.kind === 'void' || c.st !== 'ok') continue;
-    emitCell(b, sim, c, x, y, 0, floorA, floorB, wallC);
-    // Single-sided downward-facing ceiling tiles + structural ribs (visible in 1st/3rd person,
-    // automatically back-face culled from above in Iso 3D & Visitor views, excluded from shadow pass).
-    const cCol = mulc(ceilCol, 0.9 + ((x + y) & 1) * 0.14);
-    ceil.quad([x, CEIL_H, y], [x + 1, CEIL_H, y], [x + 1, CEIL_H, y + 1], [x, CEIL_H, y + 1], [0, -1, 0], cCol, 0, MAT.wall);
-    // Structural ceiling cross-beam every 3 tiles along X
-    if (x % 3 === 0) {
-      const by = CEIL_H - 0.12;
-      ceil.quad([x + 0.36, by, y], [x + 0.64, by, y], [x + 0.64, by, y + 1], [x + 0.36, by, y + 1], [0, -1, 0], beamCol, 0, MAT.metal);
-      ceil.quad([x + 0.36, CEIL_H, y], [x + 0.36, by, y], [x + 0.36, by, y + 1], [x + 0.36, CEIL_H, y + 1], [-1, 0, 0], beamCol, 0, MAT.metal);
-      ceil.quad([x + 0.64, CEIL_H, y + 1], [x + 0.64, by, y + 1], [x + 0.64, by, y], [x + 0.64, CEIL_H, y], [1, 0, 0], beamCol, 0, MAT.metal);
+    emitCell(b, sim, c, x, y, 0, floorA, floorB, wallC, 0, biome, lights);
+    if (!biome?.outdoor) {
+      // Single-sided downward-facing ceiling tiles + structural ribs (omitted on outdoor biomes so the midnight sky & moon shine!)
+      const cCol = mulc(ceilCol, 0.9 + ((x + y) & 1) * 0.14);
+      ceil.quad([x, CEIL_H, y], [x + 1, CEIL_H, y], [x + 1, CEIL_H, y + 1], [x, CEIL_H, y + 1], [0, -1, 0], cCol, 0, biome?.id === 'library' || biome?.id === 'mansion' ? MAT.wood : MAT.wall);
+      if (x % 3 === 0) {
+        const by = CEIL_H - 0.12;
+        ceil.quad([x + 0.36, by, y], [x + 0.64, by, y], [x + 0.64, by, y + 1], [x + 0.36, by, y + 1], [0, -1, 0], beamCol, 0, MAT.metal);
+        ceil.quad([x + 0.36, CEIL_H, y], [x + 0.36, by, y], [x + 0.36, by, y + 1], [x + 0.36, CEIL_H, y + 1], [-1, 0, 0], beamCol, 0, MAT.metal);
+        ceil.quad([x + 0.64, CEIL_H, y + 1], [x + 0.64, by, y + 1], [x + 0.64, by, y], [x + 0.64, CEIL_H, y], [1, 0, 0], beamCol, 0, MAT.metal);
+      }
     }
   }
   // Deep abyss floor so falling reads as plummeting into a dark chasm
   b.box(-40, -9, -40, W + 80, 0.2, H + 80, [0.008, 0.01, 0.016], MAT.generic);
 
-  for (const d of sim.level.deco ?? []) emitDeco(b, ceil, sim, d, lights, pal);
+  for (const d of sim.level.deco ?? []) emitDeco(b, ceil, sim, d, lights, pal, biome);
   return { batch: b, ceil, lights };
 }
 
 export function emitCell(
   b: Batch, sim: Sim, c: Cell, x: number, y: number, zoff: number,
   floorA: [number, number, number], floorB: [number, number, number], wallC: [number, number, number], shrink = 0,
+  biome?: BiomeDef, lights?: LightDef[],
 ) {
   const par = (x + y) & 1;
   const n = noise(x * 13.7 + y * 7.1);
@@ -64,17 +72,20 @@ export function emitCell(
   let skip = 2; // never draw bottom face
   if (hide(nb[0])) skip |= 4; if (hide(nb[1])) skip |= 8; if (hide(nb[2])) skip |= 16; if (hide(nb[3])) skip |= 32;
   if (shrink > 0) skip = 2;
+  const baseFloorMat = biome ? biome.floorMat : MAT.floor;
 
   if (c.ch === 'M') {
     const baseF = mulc(par ? floorA : floorB, 0.9 + n * 0.18);
-    b.box(x, FLOOR_BOT, y, 1, -FLOOR_BOT, 1, baseF, MAT.floor, 0, skip);
-    emitMachine(b, x, y, n, wallC);
+    b.box(x, FLOOR_BOT, y, 1, -FLOOR_BOT, 1, baseF, baseFloorMat, 0, skip);
+    if (biome && lights) emitBiomeTall(b, x, y, n, biome, lights);
+    else emitMachine(b, x, y, n, wallC);
     return;
   }
   if (c.ch === 'B') {
     const baseF = mulc(par ? floorA : floorB, 0.9 + n * 0.18);
-    b.box(x, FLOOR_BOT, y, 1, -FLOOR_BOT, 1, baseF, MAT.floor, 0, skip);
-    emitCrate(b, x, y, n, floorA);
+    b.box(x, FLOOR_BOT, y, 1, -FLOOR_BOT, 1, baseF, baseFloorMat, 0, skip);
+    if (biome) emitBiomeBlock(b, x, y, n, biome);
+    else emitCrate(b, x, y, n, floorA);
     return;
   }
   if (c.kind === 'wall' || c.closed) {
@@ -121,9 +132,9 @@ export function emitCell(
     return;
   }
 
-  // Floors with subtle baked wall-proximity Ambient Occlusion so rooms feel weighty & grounded!
+  // Floors with biome-authentic materials + baked wall-proximity Ambient Occlusion!
   let base = par ? floorA : floorB;
-  let fmat: number = MAT.floor;
+  let fmat: number = baseFloorMat;
   if (c.ch === 'H' || c.ch === 'D' || c.ch === 'A') { base = rgb('#343f4d'); fmat = MAT.metal; }
   if (c.ch === 'T') base = rgb('#3a2662');
   if (c.ch === 'C') base = par ? rgb('#5a5049') : rgb('#4f463f');
@@ -251,7 +262,7 @@ function emitMachine(b: Batch, x: number, y: number, n: number, wallC: [number, 
 }
 
 // ---------------------------------------------------------------- decorations
-function emitDeco(b: Batch, ceil: Batch, sim: Sim, d: Deco, lights: LightDef[], pal: { accent: string; danger: string }) {
+function emitDeco(b: Batch, ceil: Batch, sim: Sim, d: Deco, lights: LightDef[], pal: { accent: string; danger: string }, biome?: BiomeDef) {
   const v = d.v ?? 0;
   const f = d.f ?? 'y';
   const wx = Math.floor(d.x), wy = Math.floor(d.y);
@@ -329,14 +340,16 @@ function emitDeco(b: Batch, ceil: Batch, sim: Sim, d: Deco, lights: LightDef[], 
       break;
     }
     case 'light': {
+      if (biome?.outdoor) break;
       const lx = Number.isInteger(d.x) ? d.x + 0.5 : d.x;
       const lz = Number.isInteger(d.y) ? d.y + 0.5 : d.y;
-      const lc = v === 3 ? rgb('#ff5060') : v === 4 ? rgb('#ffcf86') : rgb('#e6f5ff');
+      const bc = biome ? biome.lightCol : [0.95, 1.12, 1.3] as [number, number, number];
+      const lc = v === 3 ? rgb('#ff5060') : v === 4 ? rgb('#ffcf86') : ([Math.min(1, bc[0]), Math.min(1, bc[1]), Math.min(1, bc[2])] as [number, number, number]);
       // Recessed downward-facing ceiling light housing (auto-culled from top-down Iso/Visitor)
       const fy = CEIL_H - 0.025;
       ceil.quad([lx - 0.34, fy + 0.014, lz - 0.22], [lx + 0.34, fy + 0.014, lz - 0.22], [lx + 0.34, fy + 0.014, lz + 0.22], [lx - 0.34, fy + 0.014, lz + 0.22], [0, -1, 0], rgb('#182029'), 0, MAT.metal);
       ceil.quad([lx - 0.26, fy, lz - 0.14], [lx + 0.26, fy, lz - 0.14], [lx + 0.26, fy, lz + 0.14], [lx - 0.26, fy, lz + 0.14], [0, -1, 0], lc, 1.85, MAT.glow);
-      lights.push({ x: lx, y: 2.38, z: lz, r: 6.8, col: v === 3 ? [1.65, 0.3, 0.34] : v === 4 ? [1.55, 1.0, 0.52] : [0.95, 1.12, 1.3], mode: v === 4 ? 1 : v, kind: 'light' });
+      lights.push({ x: lx, y: 2.38, z: lz, r: 6.4, col: v === 3 ? [1.65, 0.3, 0.34] : v === 4 ? [1.55, 1.0, 0.52] : bc, mode: v === 4 ? 1 : v === 0 ? (Math.floor(lx + lz) % 3 === 0 ? 1 : 0) : v, kind: 'light' });
       break;
     }
     case 'stripe': {

@@ -143,6 +143,28 @@ class AudioEngine {
         this.tone(320, 0.28, 'triangle', 0.18, { delay: 0.08, slide: 1420 });
         this.noise(0.24, 0.16, 4200, 900, 2.4, 'bandpass');
         break;
+      case 'warp-trap':
+        // Horrifying reverse-suction reality tear + dissonant horror screech!
+        this.tone(1680, 0.32, 'sawtooth', 0.16, { slide: 110 });
+        this.tone(1745, 0.32, 'sawtooth', 0.13, { slide: 95 });
+        this.tone(68, 0.52, 'sine', 0.42, { delay: 0.06, slide: 28 });
+        this.noise(0.42, 0.32, 5200, 400, 1.4, 'bandpass');
+        break;
+      case 'thunder':
+        this.tone(62, 1.35, 'sine', 0.36, { slide: 24 });
+        this.noise(1.5, 0.34, 460, 75, 0.7, 'lowpass');
+        this.noise(0.32, 0.22, 2400, 500, 1.6, 'bandpass');
+        break;
+      case 'creak':
+        this.tone(240, 0.48, 'sawtooth', 0.045, { slide: 155 });
+        this.noise(0.35, 0.055, 1100, 420, 5.5, 'bandpass');
+        break;
+      case 'screech':
+        // Chilling horror violin / bowed-metal sting
+        this.tone(1520, 0.46, 'sawtooth', 0.13, { slide: 1840 });
+        this.tone(1585, 0.46, 'sawtooth', 0.11, { slide: 1920 });
+        this.noise(0.28, 0.18, 4200, 1800, 2.5, 'highpass');
+        break;
       case 'mine-arm':
         this.tone(1480, 0.055, 'square', 0.14, { slide: 1620 });
         break;

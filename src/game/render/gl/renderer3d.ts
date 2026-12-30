@@ -9,12 +9,13 @@ import { Batch, FLOATS, MAT, rgb, mulc } from './batch';
 import { ortho, perspective, lookAt, mul, Stack } from './mat';
 import { MAIN_VS, MAIN_FS, DEPTH_VS, DEPTH_FS, FX_FS, POST_VS, BLOOM_PRE_FS, BLUR_FS, POST_FS, NPL } from './shaders';
 import { buildStatic, emitCell, CEIL_H, type LightDef, type WorldMesh } from './world3d';
+import type { BiomeDef } from './biomes';
 import { drawHuman, drawStalker, type Sex } from './character';
 import { newCam, updateCamera, type CamMode, type CamState } from './camera';
 
 export interface Focus { x: number; y: number; until: number }
 export interface DrawArgs {
-  sim: Sim; world: WorldDef; settings: Settings; focus: Focus | null;
+  sim: Sim; world: WorldDef; biome?: BiomeDef; settings: Settings; focus: Focus | null;
   skin: { body: string; accent: string }; beamCol?: [number, number, number];
   now: number; dt: number; mode: CamMode; sex: Sex; ghost?: { x: number; y: number; z: number; face: number; speed: number } | null;
 }
@@ -69,9 +70,12 @@ export class Renderer3D {
   private uniPO = new Map<string, WebGLUniformLocation | null>();
   private flYaw = 0; private flPitch = 0; private visFace = 0; private turnBank = 0;
   private watcher = { on: false, x: 0, y: 0, t: 0, seen: 0, kind: 0, until: 0 };
-  private nextWatch = 8; private lastScare = -99; private scareFlash = 0; private rng = 1; private eyes: { x: number; y: number; z: number; ph: number }[] = [];
+  private nextWatch = 6; private lastScare = -99; private scareFlash = 0; private scareFace = 0; private rng = 1; private eyes: { x: number; y: number; z: number; ph: number }[] = [];
+  private lightning = 0; private nextLightning = 8;
   onScare: ((kind: 'watch' | 'jump') => void) | null = null;
+  onLightning: (() => void) | null = null;
   fear = 0;
+  triggerScare(face = true) { this.scareFlash = 1.0; if (face) this.scareFace = 0.24; }
   private blackout = 0; private nextBlackout = 0;
   public lost = false;
   get postOk() { return this.postReady; }
@@ -204,7 +208,7 @@ export class Renderer3D {
 
   private rand() { this.rng = (this.rng * 1664525 + 1013904223) >>> 0; return this.rng / 4294967296; }
 
-  private rebuildIfNeeded(sim: Sim, world: WorldDef) {
+  private rebuildIfNeeded(sim: Sim, world: WorldDef, biome?: BiomeDef) {
     const gl = this.gl;
     let nonOk = 0, closed = 0;
     for (let y = 0; y < sim.h; y++) for (let x = 0; x < sim.w; x++) {
@@ -212,22 +216,23 @@ export class Renderer3D {
       if (c.st !== 'ok') nonOk += 1 + ((x * 31 + y * 17) % 97) / 100;
       if (c.closed) closed += 1 + ((x * 7 + y * 3) % 89) / 100;
     }
-    const sig = nonOk.toFixed(2) + '|' + closed.toFixed(2) + '|' + world.palette.floor + world.palette.wall + world.palette.accent;
+    const sig = nonOk.toFixed(2) + '|' + closed.toFixed(2) + '|' + (biome?.id ?? '') + '|' + world.palette.floor + world.palette.wall + world.palette.accent;
     if (this.meshSim === sim && sig === this.sig) return;
     if (this.meshSim !== sim) {
       this.cam = newCam(); this.snap = true; this.visFace = sim.player.face; this.turnBank = 0;
-      this.watcher.on = false; this.nextWatch = 7; this.lastScare = -99; this.nextBlackout = 0; this.blackout = 0;
+      this.watcher.on = false; this.nextWatch = 5; this.lastScare = -99; this.nextBlackout = 0; this.blackout = 0;
+      this.lightning = 0; this.nextLightning = 6;
       let h = 7; for (const ch of sim.level.id) h = (h * 31 + ch.charCodeAt(0)) >>> 0; this.rng = h || 1;
       this.eyes = [];
-      for (let i = 0; i < 40 && this.eyes.length < 7; i++) {
+      for (let i = 0; i < 40 && this.eyes.length < 9; i++) {
         const x = Math.floor(this.rand() * sim.w), y = Math.floor(this.rand() * sim.h);
         const c = sim.cells[y]?.[x]; if (!c || c.kind !== 'void') continue;
         let near = false; for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const n = sim.cells[y + dy]?.[x + dx]; if (n && n.kind === 'floor') near = true; }
-        if (near) this.eyes.push({ x: x + 0.5, y: y + 0.5, z: 0.3 + this.rand() * 0.6, ph: this.rand() * 20 });
+        if (near) this.eyes.push({ x: x + 0.5, y: y + 0.5, z: 0.35 + this.rand() * 0.65, ph: this.rand() * 20 });
       }
     }
     this.meshSim = sim; this.sig = sig;
-    this.mesh = buildStatic(sim, world.palette);
+    this.mesh = buildStatic(sim, world.palette, biome);
     gl.bindVertexArray(this.vaoS); gl.bindBuffer(gl.ARRAY_BUFFER, this.vboS);
     gl.bufferData(gl.ARRAY_BUFFER, this.mesh.batch.data.subarray(0, this.mesh.batch.n), gl.STATIC_DRAW);
     this.nS = this.mesh.batch.verts;
@@ -238,9 +243,9 @@ export class Renderer3D {
 
   draw(a: DrawArgs) {
     if (this.lost) return;
-    const { sim, world, settings: S, now, dt, mode } = a;
+    const { sim, world, biome, settings: S, now, dt, mode } = a;
     const gl = this.gl;
-    this.rebuildIfNeeded(sim, world);
+    this.rebuildIfNeeded(sim, world, biome);
     const p = sim.player;
     const aspect = this.cssW / this.cssH;
     if (mode !== this.lastMode) {
@@ -268,11 +273,13 @@ export class Renderer3D {
     const pal = world.palette;
     const dyn = this.dyn, fxb = this.fxb, shb = this.shb; dyn.clear(); fxb.clear(); shb.clear();
     const lights: LightDef[] = [];
-    const fog = mulc(rgb(pal.fog), 0.52);
+    const fog = biome ? mulc(rgb(biome.fog), 0.72) : mulc(rgb(pal.fog), 0.52);
     const dark = S.reducedFlash;
 
     // ---- dynamic cells (shaking / falling floors & animated glitch tiles)
-    const fA = rgb(pal.floor), fB = rgb(pal.floor2), wC = rgb(pal.wall);
+    const fA = biome ? rgb(biome.floorA) : rgb(pal.floor);
+    const fB = biome ? rgb(biome.floorB) : rgb(pal.floor2);
+    const wC = biome ? rgb(biome.wall) : rgb(pal.wall);
     for (let y = Math.max(0, Math.floor(p.y) - 16); y < Math.min(sim.h, Math.floor(p.y) + 17); y++) for (let x = Math.max(0, Math.floor(p.x) - 16); x < Math.min(sim.w, Math.floor(p.x) + 17); x++) {
       const c = sim.cells[y][x];
       if (c.st === 'ok' || c.st === 'gone' || c.kind === 'void') {
@@ -404,12 +411,20 @@ export class Renderer3D {
     }
     for (const wp of sim.warps) {
       const base = c0(Math.floor(wp.x), Math.floor(wp.y));
+      if (!wp.revealed) {
+        // HIDDEN TRAP TELEPORTER: invisible until sprung! Only a whisper-faint distortion when standing right beside it.
+        const dW = Math.hypot(wp.x - p.x, wp.y - p.y);
+        if (dW < 2.2 && !dark) {
+          const sh = 0.08 + 0.08 * Math.sin(now * 16 + wp.x * 5);
+          fxb.ring(wp.x, base + 0.014, wp.y, 0.24, 0.29, 12, [0.45 * sh, 0.12 * sh, 0.6 * sh], 0.5);
+        }
+        continue;
+      }
+      // Once sprung: cracked smoldering crimson-violet floor scar so skilled players remember it
       const wc = rgb(wp.color);
-      dyn.cyl(wp.x, base, wp.y, 0.44, 0.4, 0.05, 12, rgb('#1a1829'), MAT.metal);
-      dyn.cyl(wp.x, base + 0.04, wp.y, 0.32, 0.32, 0.018, 12, wc, MAT.portal, 1.4);
-      fxb.ring(wp.x, base + 0.16 + Math.sin(now * 4 + wp.x) * 0.06, wp.y, 0.28, 0.38, 18, [wc[0] * 1.4, wc[1] * 1.4, wc[2] * 1.4], 1.4);
-      fxb.ring(wp.x, base + 0.45 + Math.cos(now * 5 + wp.y) * 0.08, wp.y, 0.20, 0.28, 16, [0.35, 1.25, 1.4], 1.2);
-      lights.push({ x: wp.x, y: base + 0.55, z: wp.y, r: 3.6, col: [wc[0] * 1.4, wc[1] * 1.4, wc[2] * 1.4], mode: 0, kind: 'misc' });
+      fxb.ring(wp.x, base + 0.025, wp.y, 0.22, 0.36, 16, [wc[0] * 1.15, wc[1] * 0.6, wc[2] * 1.15], 1.1);
+      fxb.ring(wp.x, base + 0.18 + Math.sin(now * 5 + wp.x) * 0.05, wp.y, 0.14, 0.22, 12, [0.95, 0.2, 0.45], 0.9);
+      lights.push({ x: wp.x, y: base + 0.35, z: wp.y, r: 2.6, col: [wc[0] * 0.85, wc[1] * 0.4, wc[2] * 0.85], mode: 0, kind: 'misc' });
     }
     for (const m of sim.mines) {
       if (m.state === 'blown') continue;
@@ -542,6 +557,31 @@ export class Renderer3D {
       if (d.k === 'steam' && S.effects >= 1) for (let i = 0; i < 6; i++) { const t = ((now * 0.35 + i / 6 + seed) % 1); const g = 0.15 * (1 - t); fxb.billboard(ex + Math.sin(i * 2 + now) * 0.1, base + 0.18 + t * 1.65, ez, 0.14 + t * 0.34, rx, ry, rz, ux, uy, uz, [g, g * 1.06, g * 1.12], 1); }
       if (d.k === 'spark') { const per = 2.6 + seed * 2.2; const k = Math.floor((now + seed * 7) / per), ph = (now + seed * 7) % per; if (ph < 0.34) { const z = base + (d.v ?? 1.1); if (ph < 0.1) lights.push({ x: ex, y: z, z: ez, r: 3.8, col: [1.8, 1.4, 0.75], mode: 0, kind: 'misc' }); for (let i = 0; i < 8; i++) { const an = noise(i * 3.1 + k * 13) * 6.28, sp = 0.55 + noise(i + k) * 0.95; fxb.billboard(ex + Math.cos(an) * ph * sp, z - ph * ph * 3, ez + Math.sin(an) * ph * sp, 0.026, rx, ry, rz, ux, uy, uz, [1.8 * (1 - ph / 0.34), 1.35 * (1 - ph / 0.34), 0.55], 1.3); } } }
       if (d.k === 'drip') { const per = 1.7 + seed * 0.8; const t = (now + seed * 5) % per; if (t < 0.55) fxb.billboard(ex, base + 2.35 * (1 - (t / 0.55) ** 2), ez, 0.025, rx, ry, rz, ux, uy, uz, [0.55, 0.75, 0.9], 1); }
+    }
+
+    // ---- Outdoor Midnight Sky Full Moon, Falling 3D Rain & Storm Lightning!
+    if (biome?.outdoor) {
+      if (!dark && sim.phase === 'playing') {
+        if (now > this.nextLightning) {
+          this.lightning = 1.0;
+          this.nextLightning = now + 9 + this.rand() * 11;
+          this.onLightning?.();
+        }
+        if (this.lightning > 0) this.lightning = Math.max(0, this.lightning - dt * 4.5);
+      }
+      // Pale glowing Full Moon floating high in the dark outdoor night sky
+      fxb.billboard(p.x + 14, 15.5, p.y - 22, 2.2, rx, ry, rz, ux, uy, uz, [0.85, 0.92, 1.15], 1.35);
+      fxb.billboard(p.x + 14, 15.5, p.y - 22, 4.4, rx, ry, rz, ux, uy, uz, [0.22, 0.32, 0.52], 0.9);
+      if (biome.rain && S.effects >= 1) {
+        const drops = S.effects >= 2 ? 56 : 28;
+        for (let i = 0; i < drops; i++) {
+          const s1 = noise(i * 9.7 + 1.3), s2 = noise(i * 5.3 + 4.9);
+          const rxp = p.x + ((s1 * 12 + now * 0.6) % 12) - 6;
+          const rzp = p.y + ((s2 * 12) % 12) - 6;
+          const ryp = 4.2 - ((now * 8.5 + i * 0.37) % 4.2);
+          fxb.box(rxp, ryp, rzp, 0.014, 0.28, 0.014, [0.42, 0.64, 0.82], MAT.glow, 0.85);
+        }
+      }
     }
 
     // ---- 3D floating atmospheric dust motes drifting through light shafts
@@ -703,10 +743,10 @@ export class Renderer3D {
         for (const sd of [-1, 1]) fxb.billboard(w.x + ex - Math.sin(face) * sd * 0.045, base + 0.82, w.y + ez + Math.cos(face) * sd * 0.045, 0.032, rx, ry, rz, ux, uy, uz, [2.6, 0.15, 0.1], 1.4);
       }
     }
-    if (horror >= 2) for (const e of this.eyes) {
-      if (Math.hypot(e.x - p.x, e.y - p.y) > 14) continue; const on = noise(Math.floor(now * 0.7 + e.ph)) > 0.3 && !(Math.floor(now * 3 + e.ph) % 11 === 0);
+    if (horror >= 1) for (const e of this.eyes) {
+      if (Math.hypot(e.x - p.x, e.y - p.y) > 15) continue; const on = noise(Math.floor(now * 0.7 + e.ph)) > 0.25 && !(Math.floor(now * 3 + e.ph) % 11 === 0);
       if (!on) continue; const ang = Math.atan2(p.y - e.y, p.x - e.x);
-      for (const sd of [-1, 1]) fxb.billboard(e.x - Math.sin(ang) * sd * 0.07, e.z, e.y + Math.cos(ang) * sd * 0.07, 0.028, rx, ry, rz, ux, uy, uz, [2.0, 0.12, 0.08], 1.3);
+      for (const sd of [-1, 1]) fxb.billboard(e.x - Math.sin(ang) * sd * 0.07, e.z, e.y + Math.cos(ang) * sd * 0.07, 0.030, rx, ry, rz, ux, uy, uz, [2.2, 0.12, 0.08], 1.45);
     }
 
     // ---- gather lights & emit volumetric ceiling light shafts!
@@ -789,16 +829,18 @@ export class Renderer3D {
     gl.uniform3f(U('uTgt'), p.x, p.z + 0.65, p.y);
     gl.uniform1f(U('uOccR'), mode === 'visitor' ? 1.5 : mode === 'iso' || mode === 'classic' ? 1.15 : 0.7);
     gl.uniform1f(U('uOccOn'), mode === 'first' ? 0 : 1);
-    const amb = [0.56, 0.25, 0.06][horror] * flickerK;
+    const darkK = biome ? biome.darkness : 0.85;
+    const stormBoost = biome?.outdoor ? this.lightning * 0.95 : 0;
+    const amb = [0.46, 0.19, 0.055][horror] * flickerK * darkK + stormBoost * 0.45;
     const pulse = sim.panic.active ? (dark ? 0.16 : 0.1 + 0.11 * (0.5 + 0.5 * Math.sin(now * 7))) : 0;
-    gl.uniform3f(U('uAmbUp'), amb * 0.8 + pulse * 1.65, amb * 0.92, amb * 1.12);
-    gl.uniform3f(U('uAmbDn'), amb * 0.32 + pulse, amb * 0.35, amb * 0.44);
-    const sunI = [0.92, 0.4, 0.09][horror] * flickerK;
-    gl.uniform3f(U('uSunDir'), sd[0], sd[1], sd[2]); gl.uniform3f(U('uSunCol'), sunI * 0.96, sunI, sunI * 1.12);
+    gl.uniform3f(U('uAmbUp'), amb * 0.8 + pulse * 1.65, amb * 0.92, amb * 1.15);
+    gl.uniform3f(U('uAmbDn'), amb * 0.3 + pulse, amb * 0.34, amb * 0.42);
+    const sunI = [0.78, 0.30, 0.075][horror] * flickerK * darkK + stormBoost * 1.1;
+    gl.uniform3f(U('uSunDir'), sd[0], sd[1], sd[2]); gl.uniform3f(U('uSunCol'), sunI * 0.94, sunI, sunI * 1.16);
     gl.uniform1f(U('uShadowOn'), shadowSize > 0 ? 1 : 0); gl.uniform1f(U('uShadowTexel'), 1 / (shadowSize || 1));
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.shadowTex); gl.uniform1i(U('uShadow'), 0);
-    gl.uniform3f(U('uFog'), fog[0], fog[1], fog[2]);
-    const fogD = [0.012, 0.021, 0.038][horror] * (S.effects === 0 ? 0.7 : 1) * (mode === 'iso' || mode === 'visitor' || mode === 'classic' ? 0.52 : 1);
+    gl.uniform3f(U('uFog'), fog[0] + stormBoost * 0.15, fog[1] + stormBoost * 0.18, fog[2] + stormBoost * 0.25);
+    const fogD = [0.015, 0.028, 0.044][horror] * (biome?.outdoor ? 1.15 : 1) * (S.effects === 0 ? 0.7 : 1) * (mode === 'iso' || mode === 'visitor' || mode === 'classic' ? 0.52 : 1);
     gl.uniform1f(U('uFogD'), fogD);
     gl.uniform4fv(U('uPL'), plPos); gl.uniform3fv(U('uPLC'), plCol); gl.uniform1i(U('uNPL'), sel.length);
     gl.uniform3f(U('uFlPos'), flOriginX, flOriginY, flOriginZ);
@@ -894,16 +936,16 @@ export class Renderer3D {
       if (w.seen > (w.kind === 1 ? 0.25 : 0.7) || d < 3.2 || now > w.until) { w.on = false; this.nextWatch = now + (this.fear ? 4 + this.rand() * 5 : 9 + this.rand() * 10) - tl * 1.5; }
       return;
     }
-    if (now < this.nextWatch || sim.time < (this.fear ? 3 : 6)) return;
-    const jump = (this.fear === 2 ? (tl >= 1 && now - this.lastScare > 14 && this.rand() < 0.5) : (tl >= 3 && horror >= 2 && now - this.lastScare > 40 && this.rand() < 0.35)) && this.fear < 3 && (this.fear === 2 || horror >= 2);
+    if (now < this.nextWatch || sim.time < (this.fear ? 2.5 : 4.5)) return;
+    const jump = (this.fear === 2 ? (tl >= 1 && now - this.lastScare > 12 && this.rand() < 0.55) : (tl >= 2 && horror >= 1 && now - this.lastScare > 26 && this.rand() < 0.42));
     for (let i = 0; i < 30; i++) {
-      const d = jump ? 4.2 : 8 + this.rand() * 5; const a = jump ? lookYaw + (this.rand() - 0.5) * 0.5 : this.rand() * Math.PI * 2;
+      const d = jump ? 4.0 : 7.5 + this.rand() * 5; const a = jump ? lookYaw + (this.rand() - 0.5) * 0.5 : this.rand() * Math.PI * 2;
       const x = p.x + Math.cos(a) * d, y = p.y + Math.sin(a) * d; const c = sim.cells[Math.floor(y)]?.[Math.floor(x)];
       if (!c || c.kind !== 'floor' || c.st !== 'ok' || c.top > 0.1 || c.ch === 'E') continue;
       let blocked = false; for (let t = 0.1; t < 1; t += 0.1) { const q = sim.cells[Math.floor(p.y + (y - p.y) * t)]?.[Math.floor(p.x + (x - p.x) * t)]; if (!q || q.kind === 'wall' || q.ch === 'M' || q.closed) { blocked = true; break; } }
       if (blocked) continue;
-      w.on = true; w.x = Math.floor(x) + 0.5; w.y = Math.floor(y) + 0.5; w.seen = 0; w.kind = jump ? 1 : 0; w.until = now + (jump ? 0.45 : 3.2);
-      if (jump) { this.lastScare = now; this.scareFlash = 1; this.onScare?.('jump'); } else this.onScare?.('watch');
+      w.on = true; w.x = Math.floor(x) + 0.5; w.y = Math.floor(y) + 0.5; w.seen = 0; w.kind = jump ? 1 : 0; w.until = now + (jump ? 0.5 : 3.5);
+      if (jump) { this.lastScare = now; this.scareFlash = 1; this.scareFace = 0.22; this.onScare?.('jump'); } else this.onScare?.('watch');
       return;
     }
     this.nextWatch = now + 3;
@@ -974,6 +1016,38 @@ export class Renderer3D {
       if (this.nextBlackout === 0) this.nextBlackout = now + 8;
       if (now > this.nextBlackout && this.blackout <= 0) { this.blackout = this.fear === 2 ? 0.55 : 0.3; this.nextBlackout = now + (this.fear === 2 ? 9 : 16) + this.rand() * 9; if (this.fear === 2) this.onScare?.('watch'); }
       if (this.blackout > 0) { ctx.fillStyle = `rgba(0,0,0,${Math.min(0.96, this.blackout * 2.2)})`; ctx.fillRect(0, 0, W, H); if (this.fear === 2 && this.blackout < 0.4 && !S.reducedFlash) { ctx.fillStyle = 'rgba(210,225,230,0.16)'; ctx.beginPath(); ctx.ellipse(W * (0.3 + 0.4 * noise(Math.floor(now * 3))), H * 0.55, W * 0.035, H * 0.2, 0, 0, 7); ctx.fill(); } this.blackout = Math.max(0, this.blackout - dt); }
+    }
+    if (this.scareFace > 0) {
+      if (!S.reducedFlash) {
+        // Bone-chilling 220ms distorted phantom apparition flash with hollow glowing eyes & VHS static tear!
+        const a = Math.min(1, this.scareFace * 5.2);
+        ctx.save();
+        ctx.fillStyle = `rgba(18,0,4,${0.55 * a})`;
+        ctx.fillRect(0, 0, W, H);
+        const jx = (noise(Math.floor(now * 60)) - 0.5) * 28;
+        const jy = (noise(Math.floor(now * 60) + 9) - 0.5) * 18;
+        const cx = W / 2 + jx, cy = H * 0.46 + jy, sc = Math.min(W, H) * 0.24;
+        // Distorted gaunt phantom head silhouette
+        ctx.fillStyle = `rgba(4,2,5,${0.86 * a})`;
+        ctx.beginPath(); ctx.ellipse(cx, cy, sc * 0.68, sc * 0.94, 0, 0, Math.PI * 2); ctx.fill();
+        // Hollow staring crimson-white eyes + wide screaming shadow maw
+        for (const sd of [-1, 1]) {
+          ctx.fillStyle = `rgba(255,38,56,${0.92 * a})`;
+          ctx.beginPath(); ctx.ellipse(cx + sd * sc * 0.26, cy - sc * 0.14, sc * 0.14, sc * 0.10, sd * 0.15, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = `rgba(255,245,245,${0.95 * a})`;
+          ctx.beginPath(); ctx.arc(cx + sd * sc * 0.26, cy - sc * 0.14, sc * 0.036, 0, Math.PI * 2); ctx.fill();
+        }
+        ctx.fillStyle = `rgba(190,10,28,${0.82 * a})`;
+        ctx.beginPath(); ctx.ellipse(cx, cy + sc * 0.36, sc * 0.24, sc * 0.34, 0, 0, Math.PI * 2); ctx.fill();
+        // Horizontal red static scan tears
+        for (let i = 0; i < 12; i++) {
+          const sy = noise(i * 13 + Math.floor(now * 45)) * H;
+          ctx.fillStyle = `rgba(255,40,60,${0.32 * a})`;
+          ctx.fillRect(0, sy, W, 2 + (i % 4) * 2);
+        }
+        ctx.restore();
+      }
+      this.scareFace = Math.max(0, this.scareFace - dt);
     }
     if (this.scareFlash > 0) { if (!S.reducedFlash) { ctx.fillStyle = `rgba(255,255,255,${this.scareFlash * 0.35})`; ctx.fillRect(0, 0, W, H); } this.scareFlash = Math.max(0, this.scareFlash - dt * 7.2); }
     if (sim.phase === 'dying') {

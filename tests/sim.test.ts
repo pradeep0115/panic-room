@@ -325,6 +325,7 @@ import { dailyChallengeFor, nextEndlessLevel } from '../src/game/modes/modes';
 import { missionsForDate } from '../src/systems/missions/missions';
 import { runCoins, TRAILS, BEAMS, SHOP_SKINS } from '../src/systems/shop/shop';
 import { pickOverseerLine, resetOverseerCooldowns } from '../src/systems/overseer/overseer';
+import { biomeForFloor, BIOMES } from '../src/game/render/gl/biomes';
 console.log('Action mechanics, Stalker AI, EMP Pulse, Overseer AI, Modes & Armory');
 {
   // Tactical Dash burst + cooldown + 3D afterimages & shockwave ring
@@ -408,11 +409,15 @@ console.log('Action mechanics, Stalker AI, EMP Pulse, Overseer AI, Modes & Armor
   sg.player.x = jp0.x; sg.player.y = jp0.y; sg.player.z = 0;
   step(sg, IDLE, 1 / 60);
   ok(sg.player.vz > 10.5, 'Anti-Gravity Jump Pad launches player sky-high without holding jump', `vz=${sg.player.vz}`);
-  // Test Quantum Floor Teleporter warp
+  // Test Hidden Trap Teleporter starts concealed and reveals + warps on ambush!
   const wp0 = sg.warps[0];
+  ok(wp0.revealed === false, 'Trap Teleporter starts completely hidden (unrevealed)');
   sg.player.x = wp0.x; sg.player.y = wp0.y; sg.player.z = 0; sg.player.vz = 0; sg.player.warpCd = 0;
   step(sg, IDLE, 1 / 60);
-  ok(Math.hypot(sg.player.x - wp0.toX, sg.player.y - wp0.toY) < 0.25 && sg.player.warpCd > 1.5, 'Quantum Floor Teleporter warps player across chamber');
+  ok(Math.hypot(sg.player.x - wp0.toX, sg.player.y - wp0.toY) < 0.25 && wp0.revealed === true && sg.player.warpCd > 1.5, 'Hidden Trap Teleporter ambushes, warps, and reveals on step');
+  // Test 12 Distinct Real-World Biomes rotate across consecutive Floors (including outdoor Park & Rainy Alley!)
+  const first12 = new Set(Array.from({ length: 12 }, (_, i) => biomeForFloor(i + 1).id));
+  ok(first12.size === 12 && Object.keys(BIOMES).length === 12 && BIOMES.park.outdoor && BIOMES.courtyard.rain, '12 unique real-world floor biomes verified (Lab, Library, Supermarket, Outdoor Park, Armory, Classroom, Hospital, etc.)');
   // Test Proximity Mine arming, detonation & blasting/stunning Cyber-Stalker!
   const m0 = sg.mines[0];
   sg.stalker!.x = m0.x; sg.stalker!.y = m0.y; sg.stalker!.stunT = 0; sg.stalker!.state = 'alert'; sg.stalker!.alertT = 2;
