@@ -11,7 +11,7 @@ import { REWARDED_AD_TOKENS, STREAK_REWARDS, claimLoginStreak, connectPlayGames,
 import { audio } from '../../game/audio/audio';
 import { webglSupported } from '../../game/render/gl/renderer3d';
 import { biomeForFloor } from '../../game/render/gl/biomes';
-import { Btn, Runner, Screen, Stars, TokenBar, fmtTime } from '../components/ui';
+import { Btn, Screen, Stars, TokenBar, fmtTime } from '../components/ui';
 import { MenuScene3D } from '../components/MenuScene3D';
 import { RewardedAdModal } from '../components/RewardedAdModal';
 import { AVATARS } from './Boot';
@@ -182,8 +182,6 @@ export function Menu({ nav, play, playDaily, playEndless }: { nav: (s: string) =
   const cleared = totalCleared(save);
   const started = cleared > 0;
   const totalStars = Object.values(save.levels).reduce((a, rec) => a + (rec.bestStars ?? 0), 0);
-  const maxStars = ALL_LEVELS.length * 3;
-  const pctDone = Math.round((cleared / ALL_LEVELS.length) * 100);
   const daily = dailyChallengeFor();
   const today = todayKey();
   const dailyDone = save.lastDailyDate === today;
@@ -196,92 +194,100 @@ export function Menu({ nav, play, playDaily, playEndless }: { nav: (s: string) =
   const streak = streakStatus(save);
   const adInfo = rewardedAdStatus(save);
   const contBoss = bossMeta(bossKindForFloor(contFloor));
+  const [showRewards, setShowRewards] = useState(false);
   const [showAd, setShowAd] = useState(false);
   const [pgsMsg, setPgsMsg] = useState('');
   const [streakToast, setStreakToast] = useState('');
   const unlockedAch = Object.keys(save.achievements).length;
+  const missionReadyCount = missions.filter((m) => (mProg[m.id] ?? 0) >= m.target && !mClaim[m.id]).length;
+  const rewardBadgeCount = (streak.canClaim ? 1 : 0) + missionReadyCount;
 
   return (
-    <div className="menu dash">
+    <div className="menu lobby">
       {has3d ? (
         <MenuScene3D skin={{ body: skin.body, accent: skin.accent }} sex={save.settings.avatar} beamCol={beamCol} reduced={save.settings.reducedFlash} />
       ) : (
         <Backdrop reduced={save.settings.reducedFlash} />
       )}
-      <div className="menuScrim" aria-hidden="true" />
-      <div className="dashShell">
-        {/* Top Command Dashboard Bar */}
-        <header className="dashTop">
-          <div className="dashTitle">
-            <h1 className="logo small"><span>PANIC</span><span>ROOM</span></h1>
-            <span className="dashSub">COMMAND DASHBOARD</span>
-          </div>
-          <div className="dashTopRight">
+      <div className="lobbyScrim" aria-hidden="true" />
+
+      <div className="lobbyShell">
+        {/* Slim Floating Game Top Bar */}
+        <header className="lobbyTop">
+          <button type="button" className="playerPill" onClick={() => { audio.play('ui-click'); nav('char'); }} title="Character & Armory">
+            <span className="av sm" style={{ background: AVATARS[save.avatar] }}>{save.nickname.slice(0, 1).toUpperCase()}</span>
+            <span className="playerPillMeta">
+              <b>{save.nickname}</b>
+              <small>{r.name} · ★ {totalStars} · ◈ {save.coins}</small>
+            </span>
+          </button>
+          <div className="lobbyTopRight">
             <TokenBar />
-            <button type="button" className="homePillBtn" onClick={() => { audio.play('ui-click'); nav('home'); }}>🏠 HOME PAGE</button>
+            <button
+              type="button"
+              className={`rewardPillBtn ${rewardBadgeCount > 0 ? 'hasBadge' : ''}`}
+              onClick={() => { audio.play('ui-click'); setShowRewards(true); }}
+              title="Daily Streak, Missions & Free Supply"
+            >
+              🎁 REWARDS{rewardBadgeCount > 0 ? <em className="badgeDot">{rewardBadgeCount}</em> : null}
+            </button>
+            <button type="button" className="iconBtn" aria-label="Title screen" title="Title Screen" onClick={() => { audio.play('ui-click'); nav('home'); }}>
+              🏠
+            </button>
           </div>
         </header>
 
-        {/* Live Telemetry KPI Strip */}
-        <div className="dashKpis" aria-label="Player dashboard stats">
-          <div className="dashKpi">
-            <small>CAMPAIGN PROGRESS</small>
-            <b>{cleared}/{ALL_LEVELS.length} <em>({pctDone}%)</em></b>
-            <div className="meter"><i style={{ width: `${pctDone}%` }} /></div>
-          </div>
-          <div className="dashKpi">
-            <small>STARS &amp; RANK</small>
-            <b>★ {totalStars}/{maxStars} <em>· {r.name}</em></b>
-            <div className="meter"><i style={{ width: `${r.next ? ((rp - r.floor) / (r.ceil - r.floor)) * 100 : 100}%` }} /></div>
-          </div>
-          <div className="dashKpi">
-            <small>SURVIVAL &amp; STREAK</small>
-            <b>∞ {save.endlessBestRooms} Rooms <em>{save.dailyStreak > 0 ? `· 🔥 ${save.dailyStreak}d` : '· Daily Ready'}</em></b>
-            <span className="dashKpiSub">Best run: {fmtTime(save.stats.longestSurvival || null)} · {save.stats.totalDeaths} deaths</span>
-          </div>
-          <div className="dashKpi deploy" style={{ ['--bc' as any]: contBoss ? contBoss.color : contBiome.accent }}>
-            <small>{contBoss ? `☠ BOSS FLOOR · FLOOR ${String(contFloor).padStart(2, '0')}` : `NEXT DEPLOYMENT · FLOOR ${String(contFloor).padStart(2, '0')}`}</small>
-            <b>{contBoss ? contBoss.title : `${contBiome.short.toUpperCase()} · ${contLvl?.name ?? 'Bio-Lab'}`}</b>
-            <span className="dashKpiSub">{contBoss ? 'Flip 2 Power Breakers · EMP Ready' : contLvl?.houses?.length ? `${contLvl.houses.length} Houses · Safe Lockers` : 'Multi-Wing Sector'} · Target {contLvl?.timeTarget ?? 68}s</span>
-          </div>
-        </div>
-
-        {/* Main 2-Column Command Grid */}
-        <div className="dashMain">
-          <section className="hero dashLeft">
-            <div className="playerCard">
-              <div className="av big" style={{ background: AVATARS[save.avatar] }}>{save.nickname.slice(0, 1).toUpperCase()}</div>
-              <div className="pc">
-                <b>{save.nickname} <span className="coinPill">◈ {save.coins}</span></b>
-                <span className="rank">{r.name} · {rp} RP{save.dailyStreak > 0 ? ` · 🔥 ${save.dailyStreak}d` : ''}</span>
-                <div className="meter"><i style={{ width: `${r.next ? ((rp - r.floor) / (r.ceil - r.floor)) * 100 : 100}%` }} /></div>
-                <small>{cleared}/{ALL_LEVELS.length} floors · ★ {totalStars} stars · ∞ {save.endlessBestRooms} endless</small>
-              </div>
-              <Runner body={skin.body} accent={skin.accent} size={56} />
+        {/* Clean Left-Side Game Menu — leaves 3D operative & horror corridor wide open on the right! */}
+        <div className="lobbyBody">
+          <div className="lobbyLeft">
+            <div className="lobbyBrand">
+              <h1 className="logo small"><span>PANIC</span><span>ROOM</span></h1>
+              <span className={`floorTag ${contBoss ? 'boss' : ''}`} style={{ ['--bc' as any]: contBoss ? contBoss.color : contBiome.accent }}>
+                {contBoss
+                  ? `☠ BOSS FLOOR ${String(contFloor).padStart(2, '0')} · ${contBoss.title}`
+                  : `FLOOR ${String(contFloor).padStart(2, '0')} · ${contBiome.short.toUpperCase()} · ${cleared}/${ALL_LEVELS.length}`}
+              </span>
             </div>
 
-            <div className="missionsCard">
-              <div className="mHead"><b>DAILY MISSIONS</b><small className="muted">Earn ◈ Coins for Armory</small></div>
-              {missions.map((m) => {
-                const cur = Math.min(m.target, mProg[m.id] ?? 0);
-                const claimed = !!mClaim[m.id];
-                const ready = cur >= m.target && !claimed;
-                return (
-                  <div key={m.id} className="mRow">
-                    <div className="mInfo">
-                      <span>{m.title}</span>
-                      <small className="muted">{cur}/{m.target}</small>
-                    </div>
-                    {claimed ? (
-                      <span className="mDone">✓ CLAIMED</span>
-                    ) : ready ? (
-                      <button type="button" className="dailyBtn" onClick={() => { if (claimMission(m.id) > 0) audio.play('ui-achieve'); }}>+{m.reward} ◈</button>
-                    ) : (
-                      <span className="mRew">+{m.reward} ◈</span>
-                    )}
-                  </div>
-                );
-              })}
+            <nav className="lobbyNav" aria-label="main menu">
+              <Btn
+                kind="primary"
+                sub={contBoss ? 'CONTINUE · Flip 2 Power Breakers · EMP Ready' : started ? `CONTINUE · ${contLvl?.name ?? 'Next Floor'} · ${contBiome.short}` : `CONTINUE · Floor 01 · ${contLvl?.name ?? 'Bio-Lab Compound'}`}
+                onClick={() => play(cont)}
+              >
+                ▶ PLAY
+              </Btn>
+
+              <div className="lobbyModes">
+                <Btn kind="arcade" sub={dailyDone ? `Cleared · 🔥 ${save.dailyStreak}d` : `${daily.modifierName}`} onClick={() => playDaily?.()}>🔥 DAILY</Btn>
+                <Btn kind="arcade" sub={`Best ${save.endlessBestRooms} rooms`} onClick={() => playEndless?.()}>∞ ENDLESS</Btn>
+              </div>
+
+              <div className="lobbyGrid">
+                <Btn onClick={() => nav('levels')} sub={`${cleared}/100 Floors`}>LEVEL SELECT</Btn>
+                <Btn onClick={() => nav('char')} sub={`◈ ${save.coins} Coins`}>ARMORY</Btn>
+                <Btn onClick={() => nav('ranks')} sub={`${rp} RP`}>RANKS</Btn>
+                <Btn onClick={() => nav('ach')} sub={`${unlockedAch}/${ACHIEVEMENTS.length}`}>TROPHIES</Btn>
+              </div>
+
+              <div className="lobbyMini">
+                <button type="button" className="miniLink" onClick={() => { audio.play('ui-click'); nav('worlds'); }}>WORLDS</button>
+                <button type="button" className="miniLink" onClick={() => { audio.play('ui-click'); nav('settings'); }}>SETTINGS</button>
+                <button type="button" className="miniLink" onClick={() => { audio.play('ui-click'); nav('about'); }}>ABOUT</button>
+                <button type="button" className="miniLink" onClick={() => { audio.play('ui-click'); nav('home'); }}>TITLE</button>
+              </div>
+            </nav>
+          </div>
+        </div>
+      </div>
+
+      {/* Clean In-Game Rewards & Missions Popup Modal (7-Day Streak, Missions, Play Games, +3 Free Tokens) */}
+      {showRewards && (
+        <div className="overlay" role="dialog" aria-label="Rewards and missions" onClick={() => setShowRewards(false)}>
+          <div className="panel stack rewardsModal" onClick={(e: any) => e.stopPropagation()}>
+            <div className="mHead">
+              <h2>🎁 REWARDS &amp; MISSIONS</h2>
+              <button type="button" className="iconBtn" aria-label="Close" onClick={() => setShowRewards(false)}>✕</button>
             </div>
 
             <div className="streakCard">
@@ -318,60 +324,55 @@ export function Menu({ nav, play, playDaily, playEndless }: { nav: (s: string) =
                 })}
               </div>
               {streakToast && <small className="good">🎁 {streakToast}</small>}
-              <div className="pgsStrip">
-                <button
-                  type="button"
-                  className={`pgsBtn ${save.pgsLinked ? 'linked' : ''}`}
-                  onClick={async () => {
-                    audio.play('ui-click');
-                    const r = await connectPlayGames();
-                    setPgsMsg(r.label);
-                  }}
-                >
-                  {save.pgsLinked ? `🎮 PLAY GAMES · ${unlockedAch}/${ACHIEVEMENTS.length} ACH` : '🎮 CONNECT PLAY GAMES'}
+            </div>
+
+            <div className="missionsCard">
+              <div className="mHead"><b>DAILY MISSIONS</b><small className="muted">Earn ◈ Coins for Armory</small></div>
+              {missions.map((m) => {
+                const cur = Math.min(m.target, mProg[m.id] ?? 0);
+                const claimed = !!mClaim[m.id];
+                const ready = cur >= m.target && !claimed;
+                return (
+                  <div key={m.id} className="mRow">
+                    <div className="mInfo">
+                      <span>{m.title}</span>
+                      <small className="muted">{cur}/{m.target}</small>
+                    </div>
+                    {claimed ? (
+                      <span className="mDone">✓ CLAIMED</span>
+                    ) : ready ? (
+                      <button type="button" className="dailyBtn" onClick={() => { if (claimMission(m.id) > 0) audio.play('ui-achieve'); }}>+{m.reward} ◈</button>
+                    ) : (
+                      <span className="mRew">+{m.reward} ◈</span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="pgsStrip">
+              <button
+                type="button"
+                className={`pgsBtn ${save.pgsLinked ? 'linked' : ''}`}
+                onClick={async () => {
+                  audio.play('ui-click');
+                  const res = await connectPlayGames();
+                  setPgsMsg(res.label);
+                }}
+              >
+                {save.pgsLinked ? `🎮 PLAY GAMES · ${unlockedAch}/${ACHIEVEMENTS.length} ACH` : '🎮 CONNECT PLAY GAMES'}
+              </button>
+              {adInfo.canWatch && (
+                <button type="button" className="adSupplyBtn" onClick={() => { audio.play('ui-click'); setShowRewards(false); setShowAd(true); }}>
+                  🎬 +{REWARDED_AD_TOKENS} ⚡ FREE
                 </button>
-                {adInfo.canWatch && (
-                  <button type="button" className="adSupplyBtn" onClick={() => { audio.play('ui-click'); setShowAd(true); }}>
-                    🎬 +{REWARDED_AD_TOKENS} ⚡ FREE
-                  </button>
-                )}
-              </div>
-              {pgsMsg && <small className="muted">{pgsMsg}</small>}
+              )}
             </div>
-
-            <div className="dashSectors">
-              <div className="mHead"><b>SECTOR STATUS ({WORLDS.filter((w) => w.playable && isWorldUnlocked(save, w.id)).length}/{WORLDS.length} UNLOCKED)</b><button type="button" className="homeMiniBtn" onClick={() => nav('worlds')}>ALL WORLDS →</button></div>
-              <div className="dashSectorPills">
-                {WORLDS.slice(0, 6).map((w) => {
-                  const done = w.levels.filter((l) => save.levels[l.id]?.cleared).length;
-                  const open = w.playable && isWorldUnlocked(save, w.id);
-                  return (
-                    <button key={w.id} type="button" className={`dashSecChip ${open ? 'open' : 'lock'}`} style={{ ['--wc' as any]: w.palette.accent }} onClick={() => nav('levels')}>
-                      <b>{w.name.replace(/^The /, '')}</b>
-                      <small>{open ? `${done}/${w.levels.length}` : '🔒'}</small>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </section>
-
-          <nav className="menuBtns dashNav" aria-label="main menu">
-            <Btn kind="primary" sub={started ? `Floor ${String(contFloor).padStart(2, '0')} · ${contBiome.short} — ${contLvl?.name}` : `Floor 01 · ${contBiome.short} — ${contLvl?.name ?? 'Bio-Lab Compound'}`} onClick={() => play(cont)}>CONTINUE</Btn>
-            <Btn kind="arcade" sub={dailyDone ? `Cleared · 🔥 ${save.dailyStreak}d` : `${daily.modifierName} · Free`} onClick={() => playDaily?.()}>🔥 DAILY CHALLENGE</Btn>
-            <Btn kind="arcade" sub={`1 Life · Best ${save.endlessBestRooms} rooms`} onClick={() => playEndless?.()}>∞ ENDLESS</Btn>
-            <Btn onClick={() => play(ALL_LEVELS[0].id)}>PLAY</Btn>
-            <Btn onClick={() => nav('worlds')}>WORLDS</Btn>
-            <Btn onClick={() => nav('levels')}>LEVEL SELECT</Btn>
-            <Btn onClick={() => nav('ranks')}>RANKS</Btn>
-            <Btn onClick={() => nav('ach')}>ACHIEVEMENTS</Btn>
-            <Btn onClick={() => nav('char')}>CHARACTER &amp; ARMORY</Btn>
-            <Btn onClick={() => nav('settings')}>SETTINGS</Btn>
-            <Btn onClick={() => nav('about')}>ABOUT</Btn>
-            <Btn kind="ghost" onClick={() => nav('home')}>🏠 HOME PAGE</Btn>
-          </nav>
+            {pgsMsg && <small className="muted">{pgsMsg}</small>}
+          </div>
         </div>
-      </div>
+      )}
+
       {showAd && <RewardedAdModal onRewarded={() => setShowAd(false)} onClose={() => setShowAd(false)} />}
     </div>
   );
